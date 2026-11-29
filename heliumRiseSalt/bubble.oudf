@@ -1,0 +1,23 @@
+@kernel void tlsic(const dlong N,
+                   @ restrict const dfloat *X,
+                   @ restrict const dfloat *Y,
+                   @ restrict const dfloat *Z,
+                   @ restrict dfloat *S)
+{
+  for (dlong n = 0; n < N; ++n; @tile(p_blockSize, @outer, @inner)) {
+    const dfloat x = X[n];
+    const dfloat y = Y[n];
+    const dfloat z = Z[n];
+
+    const dfloat phi = sqrt(x * x + (y - 2.0) * (y - 2.0) + z * z) - 0.5;
+
+    S[n] = phi;
+  }
+}
+
+void udfDirichlet(bcData *bc) 
+{
+  if(isField("scalar cls") || isField("clsr")) {
+    if(bc->id == 1 || bc->id == 2) bc->sScalar = 1.0;
+  }
+}

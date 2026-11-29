@@ -1,0 +1,106 @@
+#include "lvlSet.hpp"
+#include "lvlSet"
+
+#ifdef __okl__
+
+#include "dam.oudf"
+#include "lvlSetDiagnostics.oudf"
+
+#endif
+
+#include "lvlSetDiagnostics.inc"
+
+static dfloat Re, We, Fr;
+static dfloat rhoRatio, muRatio;
+
+void uservp(double time)
+{
+  lvlSet::updateProperties(rhoRatio, muRatio, Re);
+}
+
+void preFluid(double time, int tstep)
+{
+  auto mesh = nrs->meshV;
+
+  auto o_forceAcc = platform->deviceMemoryPool.reserve<dfloat>(nrs->fluid->fieldOffsetSum);
+  platform->linAlg->fill(nrs->fluid->fieldOffsetSum, 0.0, o_forceAcc);
+
+  lvlSet::applySurfaceTensionAcc(We, o_forceAcc);
+
+  platform->linAlg->add(mesh->Nlocal, 
+                        -1.0 / Fr,
+                        o_forceAcc,
+                        1 * nrs->fluid->fieldOffset);
+  
+
+  platform->linAlg->axmyVector(mesh->Nlocal,
+                               nrs->fluid->fieldOffset,
+                               0,
+                               1.0,
+                               mesh->o_Jw,
+                               o_stAcc);
+
+  platform->linAlg->axpbyMany(mesh->Nlocal,
+                              mesh->dim,
+                              nrs->fluid->fieldOffset,
+                              1.0,
+                              o_stAcc,
+                              1.0,
+                              nrs->fluid->o_JwF);
+}
+
+void UDF_Setup0(MPI_Comm comm, setupAide &options)
+{
+  options.setArgs("FLUID PRESSURE RHO SPLITTING", "TRUE");
+  options.setArgs("FLUID PRESSURE RHO SPLITTING UNSPLIT STEPS", "30");
+  options.setArgs("FLUID PRESSURE RHO SPLITTING FILTER", "TRUE");
+  options.setArgs("FLUID PRESSURE ELLIPTIC COEFF FIELD", "TRUE");
+}
+
+void UDF_Setup()
+{
+  nrs->userProperties = &uservp;
+  nrs->preFluid = &preFluid;
+
+  auto mesh = nrs->meshV;
+
+  //scale with bubble initial dia (5mm)
+  platform->linAlg->scale(mesh->Nlocal, 1.0/5.0, mesh->o_x);
+  platform->linAlg->scale(mesh->Nlocal, 1.0/5.0, mesh->o_y);
+  platform->linAlg->scale(mesh->Nlocal, 1.0/5.0, mesh->o_z);
+
+  lvlSet::setup();
+
+  if (platform->options.getArgs("RESTART FILE NAME").empty()) {
+    auto o_tls = nrs->scalar->o_solution("tls");
+    auto o_cls = nrs->scalar->o_solution("cls");
+
+    tlsic(mesh->Nlocal, mesh->o_x, mesh->o_y, mesh->o_z, o_tls);
+    lvlSet::initHeaviside(o_tls, o_cls);
+  }
+
+  //Dimensionless params
+  const dfloat rhol = 2042.3;
+  const dfloat rhog = 0.0567;
+  const dfloat mul = 0.00459;
+  const dfloat mug = 3.73e-5;
+
+  rhoRatio = rhol/rhog;  //must be heavier / lighter
+  muRatio = mul/mug;  //must be heavier / lighter
+
+  Re = 584.0;
+  Fr = 1.0;
+  We = 3.283;
+}
+
+void UDF_ExecuteStep(double time, int tstep)
+{
+  if(tstep == 1 && platform->comm.mpiRank() == 0) {
+    printf("Reynolds Number: %.8e\n", Re);
+    printf("Weber Number: %.8e\n", We);
+    printf("Froude Number: %.8e\n", Fr);
+    printf("Density Ratio: %.8e\n", rhoRatio);
+    printf("Viscosity Ratio: %.8e\n", muRatio);
+  }
+  lvlSet::solve(time);
+}

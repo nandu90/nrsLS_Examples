@@ -1,0 +1,55 @@
+userSections = tlsr, clsr, lvlset
+
+[GENERAL]
+#startFrom = bubble.fld
+polynomialOrder = 7
+stopAt = endTime
+endTime = 15
+#stopAt = numSteps
+#numSteps = 1000
+dt = initial=1.0e-6+targetCFL=0.4+max=1.0e-4
+#dt = 1.25e-4
+timeStepper = tombo2
+
+checkpointControl = simulationTime
+checkPointInterval = 0.1
+
+scalars = cls, tls
+
+[PROBLEMTYPE]
+equation = navierStokes+variableViscosity
+
+[FLUID VELOCITY]
+boundaryTypeMap = zeroDirichlet, zeroNeumann
+regularization = svv+scalingCoeff=1.0+filterPower=4.0
+residualTol = 1e-8
+
+[FLUID PRESSURE]
+residualTol = 1e-6
+
+[SCALAR CLS]
+boundaryTypeMap = udfDirichlet, udfDirichlet
+transportCoeff = 1.0
+diffusionCoeff = 1e-10
+residualTol = 1e-8
+regularization = svv
+
+[SCALAR TLS]
+boundaryTypeMap = zeroNeumann, zeroNeumann
+transportCoeff = 1.0
+diffusionCoeff = 1e-10
+residualTol = 1e-8
+regularization = svv
+
+[TLSR]
+solveFrequency = 1e-2
+#regularization = svv+scalingCoeff=2.0+filterPower=6.0
+residualTol = 1e-8
+
+[CLSR]
+solveFrequency = 1e-3
+#regularization = svv+scalingCoeff=1.0+filterPower=4.0
+residualTol = 1e-8
+
+[LVLSET]
+interfaceWidthFactor = 1.5
