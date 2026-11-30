@@ -1,5 +1,4 @@
 #include "lvlSet.hpp"
-#include "lvlSet"
 
 #ifdef __okl__
 
