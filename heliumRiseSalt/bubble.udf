@@ -3,15 +3,108 @@
 
 #ifdef __okl__
 
-#include "dam.oudf"
+#include "bubble.oudf"
 #include "lvlSetDiagnostics.oudf"
 
 #endif
 
 #include "lvlSetDiagnostics.inc"
 
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <string>
+
 static dfloat Re, We, Fr;
 static dfloat rhoRatio, muRatio;
+static FILE *bubbleFile = nullptr;
+
+void openBubbleFile(const bool restarting)
+{
+  static const char *header =
+      "# t xBubble yBubble zBubble uxBubble uyBubble uzBubble "
+      "volume relativeVolumeError area sphericity interfaceThickness "
+      "pressureJump uxInterface uyInterface uzInterface\n";
+
+  if (platform->comm.mpiRank() != 0) {
+    return;
+  }
+
+  if (restarting) {
+    dfloat restartTime = 0.0;
+    platform->options.getArgs("START TIME", restartTime);
+
+    std::ifstream input("bubble.dat");
+    std::ofstream output("bubble.dat.tmp", std::ios::trunc);
+    if (!output) {
+      fprintf(stderr, "Unable to open bubble.dat.tmp for writing\n");
+      MPI_Abort(platform->comm.mpiComm(), 1);
+    }
+
+    output << header;
+    std::string line;
+    while (std::getline(input, line)) {
+      if (line.empty() || line[0] == '#') {
+        continue;
+      }
+
+      std::istringstream values(line);
+      dfloat fileTime = 0.0;
+      if (values >> fileTime && fileTime < restartTime - 1.0e-12) {
+        output << line << '\n';
+      }
+    }
+    input.close();
+    output.close();
+
+    if (rename("bubble.dat.tmp", "bubble.dat") != 0) {
+      fprintf(stderr,
+              "Unable to replace bubble.dat after trimming restart history\n");
+      MPI_Abort(platform->comm.mpiComm(), 1);
+    }
+    bubbleFile = fopen("bubble.dat", "a");
+  }
+  else {
+    bubbleFile = fopen("bubble.dat", "w");
+    if (bubbleFile) {
+      fprintf(bubbleFile, "%s", header);
+    }
+  }
+
+  if (!bubbleFile) {
+    fprintf(stderr, "Unable to open bubble.dat for writing\n");
+    MPI_Abort(platform->comm.mpiComm(), 1);
+  }
+  fflush(bubbleFile);
+}
+
+void writeBubbleDiagnostics(const double time)
+{
+  const dfloat pi = std::acos(-1.0);
+  const dfloat exactInitialVolume = pi / 6.0;
+  const dfloat volume = lsDiagnostic::enclosedVolume();
+  const dfloat relativeVolumeError = std::fabs((volume - exactInitialVolume) / exactInitialVolume);
+  const auto centroid = lsDiagnostic::dispersedPhaseCentroid();
+  const auto velocity = lsDiagnostic::dispersedPhaseAvgVelocity();
+  const dfloat area = lsDiagnostic::interfacialArea();
+  const dfloat sphericity = lsDiagnostic::sphericity();
+  const dfloat interfaceThickness = lsDiagnostic::interfaceThickness();
+  const dfloat pressureJump = lsDiagnostic::meanPressureJump();
+  const auto interfaceVelocity = lsDiagnostic::interfaceVelocity();
+
+  if (platform->comm.mpiRank() == 0) {
+    fprintf(bubbleFile,
+            "%.16e %.16e %.16e %.16e %.16e %.16e %.16e %.16e %.16e "
+            "%.16e %.16e %.16e %.16e %.16e %.16e %.16e\n",
+            time,
+            centroid[0], centroid[1], centroid[2],
+            velocity[0], velocity[1], velocity[2],
+            volume, relativeVolumeError,
+            area, sphericity, interfaceThickness, pressureJump,
+            interfaceVelocity[0], interfaceVelocity[1], interfaceVelocity[2]);
+    fflush(bubbleFile);
+  }
+}
 
 void uservp(double time)
 {
@@ -38,13 +131,13 @@ void preFluid(double time, int tstep)
                                0,
                                1.0,
                                mesh->o_Jw,
-                               o_stAcc);
+                               o_forceAcc);
 
   platform->linAlg->axpbyMany(mesh->Nlocal,
                               mesh->dim,
                               nrs->fluid->fieldOffset,
                               1.0,
-                              o_stAcc,
+                              o_forceAcc,
                               1.0,
                               nrs->fluid->o_JwF);
 }
@@ -71,7 +164,9 @@ void UDF_Setup()
 
   lvlSet::setup();
 
-  if (platform->options.getArgs("RESTART FILE NAME").empty()) {
+  const bool restarting = !platform->options.getArgs("RESTART FILE NAME").empty();
+
+  if (!restarting) {
     auto o_tls = nrs->scalar->o_solution("tls");
     auto o_cls = nrs->scalar->o_solution("cls");
 
@@ -91,6 +186,8 @@ void UDF_Setup()
   Re = 584.0;
   Fr = 1.0;
   We = 3.283;
+
+  openBubbleFile(restarting);
 }
 
 void UDF_ExecuteStep(double time, int tstep)
@@ -103,4 +200,11 @@ void UDF_ExecuteStep(double time, int tstep)
     printf("Viscosity Ratio: %.8e\n", muRatio);
   }
   lvlSet::solve(time);
+
+  writeBubbleDiagnostics(time);
+
+  if (nrs->lastStep && platform->comm.mpiRank() == 0) {
+    fclose(bubbleFile);
+    bubbleFile = nullptr;
+  }
 }
