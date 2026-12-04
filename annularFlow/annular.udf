@@ -1,0 +1,170 @@
+#include "lvlSet.hpp"
+#include <cmath>
+
+#ifdef __okl__
+#include "annular.oudf"
+#endif
+
+// Operating-point inputs.
+static const dfloat Reg = 1.4e4;
+static const dfloat Rel = 130.0;
+
+// Water/air properties reported by the experiment at 25 C (SI units).
+static const dfloat rhoGasDim = 1.18;
+static const dfloat rhoLiquidDim = 997.0;
+static const dfloat muGasDim = 1.82e-5;
+static const dfloat muLiquidDim = 0.89e-3;
+static const dfloat surfaceTensionDim = 0.072;
+static const dfloat gravityDim = 9.81;
+static const dfloat diameterDim = 0.021;
+
+static const dfloat rhoRatio = rhoLiquidDim/rhoGasDim;
+static const dfloat muRatio = muLiquidDim/muGasDim;
+
+// Reference scales are D and the mean gas velocity Ug. The level-set property
+// update uses liquid density and viscosity as its reference phase.
+static const dfloat gasVelocityDim = Reg * muGasDim / (rhoGasDim * diameterDim);
+static const dfloat Re = Reg * rhoRatio/muRatio;
+static const dfloat We = rhoLiquidDim * gasVelocityDim * gasVelocityDim * diameterDim / surfaceTensionDim;
+static const dfloat Fr = gasVelocityDim * gasVelocityDim / (gravityDim * diameterDim);
+
+static const dfloat pipeRadius = 0.5; 
+static dfloat filmThickness;
+static dfloat interfaceRadius;
+
+dfloat developedFilmThickness()
+{
+  // Solve the paper's equation (3.2):
+  //   g*h^3/(3*nu_l) + tau*h^2/(2*mu_l) = Rel*nu_l,
+  // with tau = 0.5*f*rho_g*Ug^2 and f = 0.08*Reg^(-1/4).
+  const dfloat nuLiquidDim = muLiquidDim / rhoLiquidDim;
+  const dfloat f = 0.08 * pow(Reg, -0.25);
+  const dfloat tauDim = 0.5 * f * rhoGasDim * gasVelocityDim * gasVelocityDim;
+
+  dfloat lower = 0.0;
+  dfloat upper = 0.5 * diameterDim;
+  for (int iteration = 0; iteration < 100; ++iteration) {
+    const dfloat h = 0.5 * (lower + upper);
+    const dfloat residual = gravityDim * h * h * h / (3.0 * nuLiquidDim)
+                            + tauDim * h * h / (2.0 * muLiquidDim)
+                            - Rel * nuLiquidDim;
+    if (residual > 0.0) {
+      upper = h;
+    } else {
+      lower = h;
+    }
+  }
+  return 0.5 * (lower + upper) / diameterDim;
+}
+
+// Blasius interfacial friction used by the paper. The pressure force below is
+// 4*tau_i/D in liquid-density normalization.
+static const dfloat frictionFactor = 0.08 * pow(Reg, -0.25);
+static const dfloat uTauGas = sqrt(0.5 * frictionFactor);
+static const dfloat targetPressureForce = 4.0 * uTauGas * uTauGas / rhoRatio;
+
+void uservp(double time)
+{
+  lvlSet::updateProperties(rhoRatio, muRatio, Re);
+}
+
+void preFluid(double time, int tstep)
+{
+  auto mesh = nrs->meshV;
+  auto o_forceAcc = platform->deviceMemoryPool.reserve<dfloat>(nrs->fluid->fieldOffsetSum);
+  platform->linAlg->fill(nrs->fluid->fieldOffsetSum, 0.0, o_forceAcc);
+
+  lvlSet::applySurfaceTensionAcc(We, o_forceAcc);
+
+  // Positive x is vertically downward, so gravity assists the flow. Subtract
+  // its instantaneous mean contribution from the imposed pressure force while
+  // retaining gravity's local density-dependent effect on the two phases.
+  auto o_fx = o_forceAcc.slice(0*nrs->fluid->fieldOffset, mesh->Nlocal);
+  platform->linAlg->add(mesh->Nlocal, 1.0/Fr, o_fx);
+
+  auto o_rho = nrs->fluid->o_prop.slice(1*nrs->fluid->fieldOffset, mesh->Nlocal);
+  const dfloat rhoMean = platform->linAlg->innerProd(mesh->Nlocal,
+                                                     mesh->o_LMM,
+                                                     o_rho,
+                                                     platform->comm.mpiComm())/mesh->volume;
+  const dfloat dpdx = targetPressureForce - rhoMean/Fr;
+
+  auto o_pressureAcc = platform->deviceMemoryPool.reserve<dfloat>(mesh->Nlocal);
+  platform->linAlg->adyz(mesh->Nlocal, dpdx, o_rho, o_pressureAcc);
+  platform->linAlg->axpby(mesh->Nlocal, 1.0, o_pressureAcc, 1.0, o_fx);
+
+  platform->linAlg->axmyVector(mesh->Nlocal,
+                               nrs->fluid->fieldOffset,
+                               0,
+                               1.0,
+                               mesh->o_Jw,
+                               o_forceAcc);
+
+  platform->linAlg->axpbyMany(mesh->Nlocal,
+                              mesh->dim,
+                              nrs->fluid->fieldOffset,
+                              1.0,
+                              o_forceAcc,
+                              1.0,
+                              nrs->fluid->o_JwF);
+}
+
+void UDF_Setup0(MPI_Comm comm, setupAide &options)
+{
+  options.setArgs("FLUID PRESSURE RHO SPLITTING", "TRUE");
+  options.setArgs("FLUID PRESSURE RHO SPLITTING UNSPLIT STEPS", "20");
+  options.setArgs("FLUID PRESSURE ELLIPTIC COEFF FIELD", "TRUE");
+}
+
+void UDF_Setup()
+{
+  nrs->userProperties = &uservp;
+  nrs->preFluid = &preFluid;
+
+  auto mesh = nrs->meshV;
+  filmThickness = developedFilmThickness();
+  interfaceRadius = pipeRadius - filmThickness;
+  lvlSet::setup();
+
+  const bool restarting = !platform->options.getArgs("RESTART FILE NAME").empty();
+  if (!restarting) {
+    platform->linAlg->fill(nrs->fluid->fieldOffsetSum, 0.0, nrs->fluid->o_U);
+
+    auto o_tls = nrs->scalar->o_solution("tls");
+    auto o_cls = nrs->scalar->o_solution("cls");
+    initializeFilm(mesh->Nlocal,
+                   interfaceRadius,
+                   mesh->o_y,
+                   mesh->o_z,
+                   o_tls);
+    lvlSet::initHeaviside(o_tls, o_cls);
+  }
+
+
+  if (platform->comm.mpiRank() == 0) {
+    printf("Annular-film case\n");
+    const dfloat nuLiquidDim = muLiquidDim / rhoLiquidDim;
+    const dfloat filmVelocityDim = Rel * nuLiquidDim / (filmThickness * diameterDim);
+    const dfloat filmWeber = rhoLiquidDim * filmVelocityDim * filmVelocityDim *
+                             filmThickness * diameterDim /surfaceTensionDim;
+
+    printf("  Re_g              : %.8e\n", Reg);
+    printf("  Re_l              : %.8e\n", Rel);
+    printf("  Ug [m/s]          : %.8e\n", gasVelocityDim);
+    printf("  Re_liquid-ref     : %.8e\n", Re);
+    printf("  We_liquid-ref     : %.8e\n", We);
+    printf("  Fr                : %.8e\n", Fr);
+    printf("  rho_l/rho_g       : %.8e\n", rhoRatio);
+    printf("  mu_l/mu_g         : %.8e\n", muRatio);
+    printf("  h/D               : %.8e\n", filmThickness);
+    printf("  interface radius  : %.8e\n", interfaceRadius);
+    printf("  film We           : %.8e\n", filmWeber);
+    printf("  Re_tau,g          : %.8e\n", 0.5 * Reg * uTauGas);
+    printf("  pressure force    : %.8e\n", targetPressureForce);
+  }
+}
+
+void UDF_ExecuteStep(double time, int tstep)
+{
+  lvlSet::solve(time);
+}

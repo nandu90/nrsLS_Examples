@@ -1,0 +1,19 @@
+@kernel void initializeFilm(const dlong N,
+                            const dfloat interfaceRadius,
+                            @ restrict const dfloat *Y,
+                            @ restrict const dfloat *Z,
+                            @ restrict dfloat *TLS)
+{
+  for (dlong n = 0; n < N; ++n; @tile(p_blockSize, @outer, @inner)) {
+    const dfloat r = sqrt(Y[n]*Y[n] + Z[n]*Z[n]);
+    // Positive in the liquid film and negative in the gas core.
+    TLS[n] = r - interfaceRadius;
+  }
+}
+
+void udfDirichlet(bcData *bc)
+{
+  if (isField("scalar cls") || isField("clsr")) {
+    bc->sScalar = 1.0;
+  }
+}
