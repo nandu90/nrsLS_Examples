@@ -11,6 +11,41 @@
   }
 }
 
+@kernel void initializeVelocity(const dlong N,
+                                const dlong offset,
+                                const dfloat pipeRadius,
+                                const dfloat filmThickness,
+                                const dfloat interfaceRadius,
+                                const dfloat liquidGravityCoefficient,
+                                const dfloat liquidShearCoefficient,
+                                const dfloat interfaceVelocity,
+                                const dfloat gasProfileAmplitude,
+                                @ restrict const dfloat *Y,
+                                @ restrict const dfloat *Z,
+                                @ restrict dfloat *U)
+{
+  for (dlong n = 0; n < N; ++n; @tile(p_blockSize, @outer, @inner)) {
+    const dfloat r = sqrt(Y[n]*Y[n] + Z[n]*Z[n]);
+    dfloat ux;
+
+    if (r <= interfaceRadius) {
+      // Offset Poiseuille gas profile, continuous with the liquid-film
+      // velocity at r=interfaceRadius and smooth throughout the gas core.
+      const dfloat radialCoordinate = r/interfaceRadius;
+      ux = interfaceVelocity + gasProfileAmplitude * (1.0 - radialCoordinate*radialCoordinate);
+    } else {
+      // Developed gravity/shear-driven liquid film; y=0 at the wall.
+      const dfloat wallDistance = pipeRadius - r;
+      ux = liquidGravityCoefficient * (filmThickness*wallDistance - 0.5*wallDistance*wallDistance) +
+           liquidShearCoefficient * wallDistance;
+    }
+
+    U[n + 0*offset] = ux;
+    U[n + 1*offset] = 0.0;
+    U[n + 2*offset] = 0.0;
+  }
+}
+
 void udfDirichlet(bcData *bc)
 {
   if (isField("scalar cls") || isField("clsr")) {

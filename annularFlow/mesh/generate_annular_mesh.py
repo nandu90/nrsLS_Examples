@@ -22,7 +22,7 @@ import math
 from pathlib import Path
 import time
 
-from nekmeshpy import hexmesh, quadmesh, writer
+from nekmeshpy import BoundaryConditions, hexmesh, quadmesh, writer
 from nekmeshpy.core import affine
 from nekmeshpy.hexmesh import Periodic
 
@@ -43,10 +43,14 @@ VTU_OUTPUT = HERE / "annular.vtu"
 FLD_OUTPUT = CASE_DIR / "annular0.f00000"
 
 GROUPS = {
-    "wall": "W  ",
-    "periodic_lo": "P  ",
-    "periodic_hi": "P  ",
+    "wall": ("W  ", 1),
+    # Periodicity is encoded by the P records and partner element/face IDs.
+    # boundaryID 0 keeps these planes out of NekRS's physical boundary map.
+    "periodic_lo": ("P  ", 0),
+    "periodic_hi": ("P  ", 0),
 }
+
+BC = BoundaryConditions(velocity=GROUPS)
 
 PERIODIC = [
     Periodic(
@@ -123,13 +127,13 @@ def main() -> None:
     writer.to_re2(
         mesh,
         str(RE2_OUTPUT),
-        groups=GROUPS,
+        bc=BC,
         periodic=periodic_pairs,
     )
     if not args.skip_fld:
         writer.to_fld(mesh, str(FLD_OUTPUT))
     if not args.skip_vtu:
-        writer.to_vtu(mesh, str(VTU_OUTPUT), groups=GROUPS)
+        writer.to_vtu(mesh, str(VTU_OUTPUT), bc=GROUPS)
     written = time.perf_counter()
 
     print(f"wrote: {RE2_OUTPUT}")

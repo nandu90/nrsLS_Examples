@@ -32,21 +32,26 @@ static const dfloat pipeRadius = 0.5;
 static dfloat filmThickness;
 static dfloat interfaceRadius;
 
+// Blasius interfacial friction used by the paper.
+static const dfloat frictionFactor = 0.08 * pow(Reg, -0.25);
+static const dfloat uTauGas = sqrt(0.5 * frictionFactor);
+static const dfloat interfacialShearDim = 0.5 * frictionFactor * rhoGasDim * gasVelocityDim * gasVelocityDim;
+
+// 4*tau_i/D in liquid-density normalization.
+static const dfloat targetPressureForce = 4.0 * uTauGas * uTauGas / rhoRatio;
+
 dfloat developedFilmThickness()
 {
   // Solve the paper's equation (3.2):
   //   g*h^3/(3*nu_l) + tau*h^2/(2*mu_l) = Rel*nu_l,
   // with tau = 0.5*f*rho_g*Ug^2 and f = 0.08*Reg^(-1/4).
   const dfloat nuLiquidDim = muLiquidDim / rhoLiquidDim;
-  const dfloat f = 0.08 * pow(Reg, -0.25);
-  const dfloat tauDim = 0.5 * f * rhoGasDim * gasVelocityDim * gasVelocityDim;
-
   dfloat lower = 0.0;
   dfloat upper = 0.5 * diameterDim;
   for (int iteration = 0; iteration < 100; ++iteration) {
     const dfloat h = 0.5 * (lower + upper);
     const dfloat residual = gravityDim * h * h * h / (3.0 * nuLiquidDim)
-                            + tauDim * h * h / (2.0 * muLiquidDim)
+                            + interfacialShearDim * h * h / (2.0 * muLiquidDim)
                             - Rel * nuLiquidDim;
     if (residual > 0.0) {
       upper = h;
@@ -56,12 +61,6 @@ dfloat developedFilmThickness()
   }
   return 0.5 * (lower + upper) / diameterDim;
 }
-
-// Blasius interfacial friction used by the paper. The pressure force below is
-// 4*tau_i/D in liquid-density normalization.
-static const dfloat frictionFactor = 0.08 * pow(Reg, -0.25);
-static const dfloat uTauGas = sqrt(0.5 * frictionFactor);
-static const dfloat targetPressureForce = 4.0 * uTauGas * uTauGas / rhoRatio;
 
 void uservp(double time)
 {
@@ -124,6 +123,24 @@ void UDF_Setup()
   auto mesh = nrs->meshV;
   filmThickness = developedFilmThickness();
   interfaceRadius = pipeRadius - filmThickness;
+
+  // Dimensionless developed-film profile, with y=(R-r)/D:
+  // u_l/Ug = Cg*(h*y-y^2/2) + Ct*y.
+  const dfloat liquidGravityCoefficient =
+      rhoLiquidDim * gravityDim * diameterDim * diameterDim /
+      (muLiquidDim * gasVelocityDim);
+  const dfloat liquidShearCoefficient =
+      interfacialShearDim * diameterDim /
+      (muLiquidDim * gasVelocityDim);
+  const dfloat interfaceVelocity =
+      0.5 * liquidGravityCoefficient * filmThickness * filmThickness +
+      liquidShearCoefficient * filmThickness;
+
+  // Offset Poiseuille profile in the gas core. The circular-area mean of
+  // 1-(r/Ri)^2 is 1/2, so this amplitude gives gas-core bulk velocity Ug=1
+  // while matching the moving liquid at the interface.
+  const dfloat gasProfileAmplitude = 2.0 * (1.0 - interfaceVelocity);
+
   lvlSet::setup();
 
   const bool restarting = !platform->options.getArgs("RESTART FILE NAME").empty();
@@ -138,6 +155,19 @@ void UDF_Setup()
                    mesh->o_z,
                    o_tls);
     lvlSet::initHeaviside(o_tls, o_cls);
+
+    initializeVelocity(mesh->Nlocal,
+                       nrs->fluid->fieldOffset,
+                       pipeRadius,
+                       filmThickness,
+                       interfaceRadius,
+                       liquidGravityCoefficient,
+                       liquidShearCoefficient,
+                       interfaceVelocity,
+                       gasProfileAmplitude,
+                       mesh->o_y,
+                       mesh->o_z,
+                       nrs->fluid->o_U);
   }
 
 
@@ -147,6 +177,8 @@ void UDF_Setup()
     const dfloat filmVelocityDim = Rel * nuLiquidDim / (filmThickness * diameterDim);
     const dfloat filmWeber = rhoLiquidDim * filmVelocityDim * filmVelocityDim *
                              filmThickness * diameterDim /surfaceTensionDim;
+    const dfloat filmMeanVelocity = liquidGravityCoefficient * filmThickness * filmThickness / 3.0 +
+                                    0.5 * liquidShearCoefficient * filmThickness;
 
     printf("  Re_g              : %.8e\n", Reg);
     printf("  Re_l              : %.8e\n", Rel);
@@ -158,6 +190,9 @@ void UDF_Setup()
     printf("  mu_l/mu_g         : %.8e\n", muRatio);
     printf("  h/D               : %.8e\n", filmThickness);
     printf("  interface radius  : %.8e\n", interfaceRadius);
+    printf("  Ul,mean/Ug        : %.8e\n", filmMeanVelocity);
+    printf("  Ui/Ug             : %.8e\n", interfaceVelocity);
+    printf("  Ug,center/Ug      : %.8e\n", interfaceVelocity + gasProfileAmplitude);
     printf("  film We           : %.8e\n", filmWeber);
     printf("  Re_tau,g          : %.8e\n", 0.5 * Reg * uTauGas);
     printf("  pressure force    : %.8e\n", targetPressureForce);
