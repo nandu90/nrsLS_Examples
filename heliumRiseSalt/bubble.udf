@@ -144,6 +144,11 @@ void preFluid(double time, int tstep)
 void UDF_Setup0(MPI_Comm comm, setupAide &options)
 {
   options.setArgs("FLUID PRESSURE RHO SPLITTING", "TRUE");
+
+  options.setArgs("FLUID PRESSURE RHO SPLITTING ACTIVE SWITCH", "TRUE");
+  options.setArgs("FLUID PRESSURE RHO SPLITTING ACTIVE SWITCH DIV TOL", "0.2");
+  options.setArgs("FLUID PRESSURE RHO SPLITTING ACTIVE SWITCH UNSPLIT STEPS", "5");
+
   options.setArgs("FLUID PRESSURE RHO SPLITTING UNSPLIT STEPS", "30");
   options.setArgs("FLUID PRESSURE RHO SPLITTING FILTER", "TRUE");
   options.setArgs("FLUID PRESSURE ELLIPTIC COEFF FIELD", "TRUE");
