@@ -2,7 +2,7 @@ userSections = tlsr, clsr, lvlset
 
 [GENERAL]
 #startFrom = bubble.fld
-polynomialOrder = 7
+polynomialOrder = 6
 stopAt = endTime
 endTime = 15
 #stopAt = numSteps
