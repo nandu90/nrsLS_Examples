@@ -75,18 +75,17 @@ void preFluid(double time, int tstep)
 
   lvlSet::applySurfaceTensionAcc(We, o_forceAcc);
 
-  // Positive x is vertically downward, so gravity assists the flow. Subtract
-  // its instantaneous mean contribution from the imposed pressure force while
-  // retaining gravity's local density-dependent effect on the two phases.
+  // Positive x is vertically downward, so gravity assists the flow. Compensate
+  // gravity using the gas density so that the gas phase retains the target
+  // pressure-driven acceleration 4*uTauGas^2. Using the mixture-average
+  // density here would impose zero net mixture weight and reverse the much
+  // lighter gas phase when a liquid film is present.
   auto o_fx = o_forceAcc.slice(0*nrs->fluid->fieldOffset, mesh->Nlocal);
   platform->linAlg->add(mesh->Nlocal, 1.0/Fr, o_fx);
 
   auto o_rho = nrs->fluid->o_prop.slice(1*nrs->fluid->fieldOffset, mesh->Nlocal);
-  const dfloat rhoMean = platform->linAlg->innerProd(mesh->Nlocal,
-                                                     mesh->o_LMM,
-                                                     o_rho,
-                                                     platform->comm.mpiComm())/mesh->volume;
-  const dfloat dpdx = targetPressureForce - rhoMean/Fr;
+  const dfloat rhoGas = 1.0/rhoRatio;
+  const dfloat dpdx = targetPressureForce - rhoGas/Fr;
 
   auto o_pressureAcc = platform->deviceMemoryPool.reserve<dfloat>(mesh->Nlocal);
   platform->linAlg->adyz(mesh->Nlocal, dpdx, o_rho, o_pressureAcc);
@@ -113,6 +112,7 @@ void UDF_Setup0(MPI_Comm comm, setupAide &options)
   options.setArgs("FLUID PRESSURE RHO SPLITTING", "TRUE");
   options.setArgs("FLUID PRESSURE RHO SPLITTING UNSPLIT STEPS", "20");
   options.setArgs("FLUID PRESSURE ELLIPTIC COEFF FIELD", "TRUE");
+  // options.setArgs("FLUID PRESSURE RHO SPLITTING FILTER", "TRUE");
 }
 
 void UDF_Setup()
