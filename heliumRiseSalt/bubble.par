@@ -20,7 +20,7 @@ scalars = cls, tls
 equation = navierStokes+variableViscosity
 
 [FLUID VELOCITY]
-boundaryTypeMap = zeroDirichlet, zeroNeumann
+boundaryTypeMap = zeroDirichlet
 regularization = svv+scalingCoeff=1.0+filterPower=4.0
 residualTol = 1e-8
 
@@ -28,14 +28,14 @@ residualTol = 1e-8
 residualTol = 1e-8
 
 [SCALAR CLS]
-boundaryTypeMap = udfDirichlet, udfDirichlet
+boundaryTypeMap = udfDirichlet
 transportCoeff = 1.0
 diffusionCoeff = 1e-10
 residualTol = 1e-8
 regularization = svv
 
 [SCALAR TLS]
-boundaryTypeMap = zeroNeumann, zeroNeumann
+boundaryTypeMap = zeroNeumann
 transportCoeff = 1.0
 diffusionCoeff = 1e-10
 residualTol = 1e-8
@@ -52,4 +52,4 @@ solveFrequency = 1e-3
 residualTol = 1e-8
 
 [LVLSET]
-interfaceWidthFactor = 1.8
+interfaceWidthFactor = 1.6
