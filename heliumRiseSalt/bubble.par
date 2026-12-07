@@ -53,3 +53,4 @@ residualTol = 1e-8
 
 [LVLSET]
 interfaceWidthFactor = 1.6
+interfaceWidthMesh = mean
