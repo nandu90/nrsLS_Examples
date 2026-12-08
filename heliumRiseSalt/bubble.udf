@@ -119,7 +119,7 @@ void preFluid(double time, int tstep)
 
   lvlSet::applySurfaceTensionAcc(We, o_forceAcc);
 
-  auto o_rho = nrs->fluid->o_prop.slice(1 * nrs->fluid->fieldOffset, mesh->Nlocal),
+  auto o_rho = nrs->fluid->o_prop.slice(1 * nrs->fluid->fieldOffset, mesh->Nlocal);
 
   bubbleBuoyancyAcc(mesh->Nlocal,
                     nrs->fluid->fieldOffset,
