@@ -143,6 +143,10 @@ def read_bubbly(filename, t_min=None, t_max=None):
 
 def plot_bubbly(output_dir, datasets, case_labels):
     os.makedirs(output_dir, exist_ok=True)
+    for data in datasets:
+        data["jLx"] = (1.0 - data["alphaG"])*data["uLx"]
+        data["jGx"] = data["alphaG"]*data["uGx"]
+
     times = [data["t"] for data in datasets]
     case_linestyles = ["-", ":", "--", "-."]
     linestyles = [case_linestyles[i % len(case_linestyles)]
@@ -194,6 +198,8 @@ def plot_bubbly(output_dir, datasets, case_labels):
         ("kG", "k_g"),
         ("uLx", "<u_x>_l"),
         ("uGx", "<u_x>_g"),
+        ("jLx", "j_l,x"),
+        ("jGx", "j_g,x"),
         ("slipX", "u_r,x"),
     )
     mean_start = 50.0
@@ -209,6 +215,124 @@ def plot_bubbly(output_dir, datasets, case_labels):
         else:
             print("  %s: no samples extend beyond t=%g" %
                   (case_label, mean_start))
+
+    # Superficial-velocity flow-regime map.  The Hibiki--Mishima
+    # correlations are written here in the same nondimensional variables as
+    # the simulation, so j_g and j_l are already divided by U_ref.  The
+    # bubbly--slug lines (a) and (b) follow their Table 2.  The plane-channel
+    # hydraulic diameter is D_h/delta=4.  The finite-width slug--churn model
+    # is deliberately omitted because this case is periodic in z rather than
+    # a finite rectangular duct.
+    regime_jg = []
+    regime_jl = []
+    regime_labels = []
+    for data, case_label in zip(datasets, case_labels):
+        mean_jg = late_time_mean(data, "jGx", mean_start)
+        mean_jl = late_time_mean(data, "jLx", mean_start)
+        if mean_jg is not None and mean_jl is not None:
+            regime_jg.append(mean_jg)
+            regime_jl.append(mean_jl)
+            regime_labels.append(case_label)
+
+    if regime_jg:
+        rho_ratio = 20.25254
+        reynolds_full_gap = 5600.0
+        froude = 4.355555555555555
+        weber = 174.22222222222223
+        hydraulic_diameter = 4.0
+
+        rho_l = 1.0
+        rho_g = rho_l/rho_ratio
+        delta_rho = rho_l - rho_g
+        mu_l = 2.0/reynolds_full_gap
+        gravity = 1.0/froude
+        surface_tension = 1.0/weber
+        c0 = 1.35 - 0.35*np.sqrt(rho_g/rho_l)
+
+        fig = plt.figure(figsize=(8, 5))
+        ax = fig.add_subplot(111)
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.set_xlabel(r"$j_g/U_{\rm ref}$", fontsize=15)
+        ax.set_ylabel(r"$j_l/U_{\rm ref}$", fontsize=15)
+        ax.tick_params(axis="both", labelsize=12)
+
+        jg_line = np.logspace(-3.0, 2.0, 500)
+        transition_handles = []
+        for alpha, linestyle, line_label in (
+                (0.2, "--", r"(a) bubbly--slug, $\alpha=0.2$"),
+                (0.3, "-", r"(b) bubbly--slug, $\alpha=0.3$")):
+            jl_line = (1.0/(alpha*c0) - 1.0)*jg_line
+            positive = jl_line > 0.0
+            handle, = ax.loglog(
+                jg_line[positive], jl_line[positive],
+                color="black", linestyle=linestyle, linewidth=2.0,
+                label=line_label)
+            transition_handles.append(handle)
+
+        # Hibiki--Mishima churn-to-annular flow-reversal criterion,
+        # Eqs. (28)--(29), expressed in simulation units.
+        alpha = np.linspace(0.111, 0.99, 800)
+        vgj_churn = np.sqrt(2.0)*(
+            surface_tension*gravity*delta_rho/rho_l**2)**0.25
+        jg_flow_reversal = np.sqrt(
+            3.0*delta_rho*gravity*hydraulic_diameter/(2.0*rho_g)
+        )*(alpha - 0.11)
+        jl_flow_reversal = (
+            (jg_flow_reversal/alpha - vgj_churn)/c0 -
+            jg_flow_reversal)
+        valid = (jg_flow_reversal > 0.0) & (jl_flow_reversal > 0.0)
+        handle, = ax.loglog(
+            jg_flow_reversal[valid], jl_flow_reversal[valid],
+            color="#666666", linestyle="-.", linewidth=2.0,
+            label=r"(i) churn--annular: flow reversal")
+        transition_handles.append(handle)
+
+        # Hibiki--Mishima entrainment criterion, Eq. (30).  This criterion is
+        # independent of j_l and therefore appears as a vertical line.
+        viscosity_number = mu_l/np.sqrt(
+            rho_l*surface_tension*np.sqrt(
+                surface_tension/(gravity*delta_rho)))
+        jg_entrainment = (
+            surface_tension*gravity*delta_rho/rho_g**2
+        )**0.25*viscosity_number**(-0.2)
+        handle = ax.axvline(
+            jg_entrainment, color="#777777", linestyle=":",
+            linewidth=2.0, label=r"(k) annular onset: entrainment")
+        transition_handles.append(handle)
+
+        case_handles = []
+        for index, (jg_value, jl_value, label) in enumerate(
+                zip(regime_jg, regime_jl, regime_labels)):
+            handle, = ax.plot(
+                jg_value, jl_value, linestyle="none", marker="o",
+                markersize=8, markeredgecolor="black",
+                color=palette[index % len(palette)], label=label)
+            case_handles.append(handle)
+
+        region_style = dict(fontsize=13, fontweight="bold",
+                            ha="center", va="center",
+                            bbox=dict(facecolor="white", edgecolor="none",
+                                      alpha=0.75, pad=1.5))
+        ax.text(2.0e-2, 8.0, "BUBBLY", **region_style)
+        ax.text(1.8e-1, 5.0e-2, "SLUG", **region_style)
+        ax.text(1.1, 7.0e-2, "CHURN", **region_style)
+        ax.text(1.2e1, 1.0, "ANNULAR", **region_style)
+
+        ax.set_xlim(1.0e-3, 1.0e2)
+        ax.set_ylim(1.0e-2, 1.0e2)
+        ax.grid(True, which="both", alpha=0.45)
+        transition_legend = ax.legend(
+            handles=transition_handles, loc="lower left", fontsize=9,
+            framealpha=0.9, title="Hibiki--Mishima boundaries")
+        ax.add_artist(transition_legend)
+        ax.legend(handles=case_handles, loc="upper right", fontsize=11,
+                  framealpha=0.9, title=r"$t>50$ means")
+        fig.savefig(os.path.join(output_dir, "flowRegimeMap.pdf"),
+                    bbox_inches="tight", dpi=100)
+        fig.savefig(os.path.join(output_dir, "flowRegimeMap.png"),
+                    bbox_inches="tight", dpi=100)
+        plt.close(fig)
 
     normalized_interface_thickness = []
     for data, label in zip(datasets, case_labels):
@@ -317,6 +441,23 @@ def plot_bubbly(output_dir, datasets, case_labels):
         markers=[""]*len(phase_times),
         colors=phase_colors,
         quantity_legend_labels=phase_field_labels,
+        case_legend_labels=case_labels,
+    )
+
+    superficial_fields = ("jLx", "jGx")
+    superficial_labels = (r"$j_{l,x}$", r"$j_{g,x}$")
+    plotnow(
+        os.path.join(output_dir, "superficialPhaseVelocityX"),
+        r"$t$", "streamwise superficial velocity",
+        [data["t"] for field in superficial_fields for data in datasets],
+        [data[field] for field in superficial_fields for data in datasets],
+        ["%s, %s" % (field_label, case_label)
+         for field_label in superficial_labels
+         for case_label in case_labels],
+        linestyles=linestyles*len(superficial_fields),
+        markers=markers*len(superficial_fields),
+        colors=field_colors(len(superficial_fields)),
+        quantity_legend_labels=superficial_labels,
         case_legend_labels=case_labels,
     )
 

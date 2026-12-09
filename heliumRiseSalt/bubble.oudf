@@ -15,9 +15,24 @@
   }
 }
 
+@kernel void bubbleBuoyancyAcc(const dlong N,
+                               const dlong offset,
+                               const dfloat Fr,
+                               @ restrict const dfloat *RHO,
+                               @ restrict dfloat *ACC)
+{
+  for (dlong n = 0; n < N; ++n; @tile(p_blockSize, @outer, @inner)) {
+    const dfloat rho = RHO[n];
+
+    // Hydrostatic-pressure-subtracted gravity: zero in the liquid and an
+    // upward buoyancy acceleration in the gas. Thus rho*a = (1-rho)/Fr.
+    ACC[n + 1 * offset] += (1.0 / rho - 1.0) / Fr;
+  }
+}
+
 void udfDirichlet(bcData *bc) 
 {
   if(isField("scalar cls") || isField("clsr")) {
-    if(bc->id == 1 || bc->id == 2) bc->sScalar = 1.0;
+    if(bc->id == 1) bc->sScalar = 1.0;
   }
 }

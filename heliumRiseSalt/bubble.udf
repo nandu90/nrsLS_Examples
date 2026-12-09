@@ -14,7 +14,7 @@
 #include <sstream>
 #include <string>
 
-static dfloat Re, We, Fr;
+static dfloat Re, We, Fr, velocityScale;
 static dfloat rhoRatio, muRatio;
 static FILE *bubbleFile = nullptr;
 
@@ -119,11 +119,13 @@ void preFluid(double time, int tstep)
 
   lvlSet::applySurfaceTensionAcc(We, o_forceAcc);
 
-  platform->linAlg->add(mesh->Nlocal, 
-                        -1.0 / Fr,
-                        o_forceAcc,
-                        1 * nrs->fluid->fieldOffset);
-  
+  auto o_rho = nrs->fluid->o_prop.slice(1 * nrs->fluid->fieldOffset, mesh->Nlocal);
+
+  bubbleBuoyancyAcc(mesh->Nlocal,
+                    nrs->fluid->fieldOffset,
+                    Fr,
+                    o_rho,
+                    o_forceAcc);
 
   platform->linAlg->axmyVector(mesh->Nlocal,
                                nrs->fluid->fieldOffset,
@@ -145,9 +147,9 @@ void UDF_Setup0(MPI_Comm comm, setupAide &options)
 {
   options.setArgs("FLUID PRESSURE RHO SPLITTING", "TRUE");
 
-  options.setArgs("FLUID PRESSURE RHO SPLITTING ACTIVE SWITCH", "TRUE");
-  options.setArgs("FLUID PRESSURE RHO SPLITTING ACTIVE SWITCH DIV TOL", "0.2");
-  options.setArgs("FLUID PRESSURE RHO SPLITTING ACTIVE SWITCH UNSPLIT STEPS", "5");
+  /* options.setArgs("FLUID PRESSURE RHO SPLITTING ACTIVE SWITCH", "TRUE"); */
+  /* options.setArgs("FLUID PRESSURE RHO SPLITTING ACTIVE SWITCH DIV TOL", "0.2"); */
+  /* options.setArgs("FLUID PRESSURE RHO SPLITTING ACTIVE SWITCH UNSPLIT STEPS", "5"); */
 
   options.setArgs("FLUID PRESSURE RHO SPLITTING UNSPLIT STEPS", "30");
   options.setArgs("FLUID PRESSURE RHO SPLITTING FILTER", "TRUE");
@@ -161,10 +163,25 @@ void UDF_Setup()
 
   auto mesh = nrs->meshV;
 
-  //scale with bubble initial dia (5mm)
-  platform->linAlg->scale(mesh->Nlocal, 1.0/5.0, mesh->o_x);
-  platform->linAlg->scale(mesh->Nlocal, 1.0/5.0, mesh->o_y);
-  platform->linAlg->scale(mesh->Nlocal, 1.0/5.0, mesh->o_z);
+  // Dimensional reference state: 5 mm helium bubble in FLiNaK at 575 C.
+  const dfloat bubbleDiameter = 5.0e-3;
+  const dfloat gravity = 9.81;
+  const dfloat rhol = 2042.3;
+  const dfloat rhog = 0.0567;
+  const dfloat mul = 0.00459;
+  const dfloat mug = 3.73e-5;
+  const dfloat sigma = 0.186;
+
+  velocityScale = sqrt(gravity * bubbleDiameter);
+  rhoRatio = rhol / rhog; // heavier / lighter
+  muRatio = mul / mug;    // heavier / lighter
+  Re = rhol * velocityScale * bubbleDiameter / mul;
+  Fr = velocityScale * velocityScale / (gravity * bubbleDiameter);
+  We = rhol * velocityScale * velocityScale * bubbleDiameter / sigma;
+
+  platform->linAlg->scale(mesh->Nlocal, 1.0/bubbleDiameter, mesh->o_x);
+  platform->linAlg->scale(mesh->Nlocal, 1.0/bubbleDiameter, mesh->o_y);
+  platform->linAlg->scale(mesh->Nlocal, 1.0/bubbleDiameter, mesh->o_z);
 
   lvlSet::setup();
 
@@ -178,19 +195,6 @@ void UDF_Setup()
     lvlSet::initHeaviside(o_tls, o_cls);
   }
 
-  //Dimensionless params
-  const dfloat rhol = 2042.3;
-  const dfloat rhog = 0.0567;
-  const dfloat mul = 0.00459;
-  const dfloat mug = 3.73e-5;
-
-  rhoRatio = rhol/rhog;  //must be heavier / lighter
-  muRatio = mul/mug;  //must be heavier / lighter
-
-  Re = 584.0;
-  Fr = 1.0;
-  We = 3.283;
-
   openBubbleFile(restarting);
 }
 
@@ -200,6 +204,7 @@ void UDF_ExecuteStep(double time, int tstep)
     printf("Reynolds Number: %.8e\n", Re);
     printf("Weber Number: %.8e\n", We);
     printf("Froude Number: %.8e\n", Fr);
+    printf("Reference Velocity (m/s): %.8e\n", velocityScale);
     printf("Density Ratio: %.8e\n", rhoRatio);
     printf("Viscosity Ratio: %.8e\n", muRatio);
   }
