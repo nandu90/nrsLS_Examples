@@ -29,7 +29,6 @@ static const dfloat We = rhoLiquidDim * gasVelocityDim * gasVelocityDim * diamet
 static const dfloat Fr = gasVelocityDim * gasVelocityDim / (gravityDim * diameterDim);
 
 static const dfloat pipeRadius = 0.5; 
-static const dfloat domainLength = 15.0;
 static const dfloat tripCrossflowVelocity = 0.03;
 static const dfloat gasProfileRegularizationWidth = 0.007;
 static dfloat filmThickness;
@@ -191,8 +190,11 @@ void UDF_Setup()
     // subcritical gas-pipe flow without perturbing the interface fields or
     // changing the gas bulk axial velocity. The raw multimode field is
     // normalized on the actual mesh to max(sqrt(v^2+w^2)) = 0.03 Ug.
+    const dfloat domainOrigin = platform->linAlg->min(mesh->Nlocal, mesh->o_x, platform->comm.mpiComm());
+    const dfloat domainLength = platform->linAlg->max(mesh->Nlocal, mesh->o_x, platform->comm.mpiComm()) - domainOrigin;
     addGasTrip(mesh->Nlocal,
                nrs->fluid->fieldOffset,
+               domainOrigin,
                domainLength,
                interfaceRadius,
                mesh->o_x,

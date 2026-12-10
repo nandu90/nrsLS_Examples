@@ -56,6 +56,7 @@
 
 @kernel void addGasTrip(const dlong N,
                         const dlong offset,
+                        const dfloat domainOrigin,
                         const dfloat domainLength,
                         const dfloat interfaceRadius,
                         @ restrict const dfloat *X,
@@ -75,7 +76,8 @@
       const dfloat theta = atan2(z, y);
       const dfloat q = r/interfaceRadius;
       const dfloat oneMinusQ2 = 1.0 - q*q;
-      const dfloat axialBase = 6.2831853071795864769*X[n]/domainLength;
+      const dfloat axialBase =
+          6.2831853071795864769*(X[n] - domainOrigin)/domainLength;
 
       // Streamfunction modes (m,n)=(2,2),(3,3),(4,5). For each mode,
       // psi = a*F_m(r)*cos(m*theta)*sin(n*2*pi*x/L + phase),
