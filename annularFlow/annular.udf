@@ -29,6 +29,9 @@ static const dfloat We = rhoLiquidDim * gasVelocityDim * gasVelocityDim * diamet
 static const dfloat Fr = gasVelocityDim * gasVelocityDim / (gravityDim * diameterDim);
 
 static const dfloat pipeRadius = 0.5; 
+static const dfloat domainLength = 15.0;
+static const dfloat tripCrossflowVelocity = 0.03;
+static const dfloat gasProfileRegularizationWidth = 0.007;
 static dfloat filmThickness;
 static dfloat interfaceRadius;
 
@@ -112,7 +115,7 @@ void UDF_Setup0(MPI_Comm comm, setupAide &options)
   options.setArgs("FLUID PRESSURE RHO SPLITTING", "TRUE");
   options.setArgs("FLUID PRESSURE RHO SPLITTING UNSPLIT STEPS", "20");
   options.setArgs("FLUID PRESSURE ELLIPTIC COEFF FIELD", "TRUE");
-  // options.setArgs("FLUID PRESSURE RHO SPLITTING FILTER", "TRUE");
+  options.setArgs("FLUID PRESSURE RHO SPLITTING FILTER", "TRUE");
 }
 
 void UDF_Setup()
@@ -136,10 +139,24 @@ void UDF_Setup()
       0.5 * liquidGravityCoefficient * filmThickness * filmThickness +
       liquidShearCoefficient * filmThickness;
 
-  // Offset Poiseuille profile in the gas core. The circular-area mean of
-  // 1-(r/Ri)^2 is 1/2, so this amplitude gives gas-core bulk velocity Ug=1
-  // while matching the moving liquid at the interface.
-  const dfloat gasProfileAmplitude = 2.0 * (1.0 - interfaceVelocity);
+  // Center-symmetric regularized one-seventh-power profile, with zero
+  // centerline gradient and finite interface gradient. Near the interface,
+  // 1-q^2 is approximately 2*(Ri-r)/Ri, q=r/Ri. Its circular-area mean is
+  // evaluated analytically so that the gas-core bulk velocity remains Ug=1.
+  const dfloat gasProfileRegularization =
+      2.0 * gasProfileRegularizationWidth/interfaceRadius;
+  const dfloat oneSeventh = 1.0/7.0;
+  const dfloat regularizationPower =
+      pow(gasProfileRegularization, oneSeventh);
+  const dfloat profileDenominator =
+      pow(1.0 + gasProfileRegularization, oneSeventh) -
+      regularizationPower;
+  const dfloat gasProfileAreaMean =
+      ((pow(1.0 + gasProfileRegularization, 1.0 + oneSeventh) -
+        pow(gasProfileRegularization, 1.0 + oneSeventh))/(1.0 + oneSeventh) -
+       regularizationPower)/profileDenominator;
+  const dfloat gasProfileAmplitude =
+      (1.0 - interfaceVelocity)/gasProfileAreaMean;
 
   lvlSet::setup();
 
@@ -164,10 +181,44 @@ void UDF_Setup()
                        liquidGravityCoefficient,
                        liquidShearCoefficient,
                        interfaceVelocity,
+                       gasProfileRegularization,
                        gasProfileAmplitude,
                        mesh->o_y,
                        mesh->o_z,
                        nrs->fluid->o_U);
+
+    // Finite-amplitude, divergence-free cross-stream rolls trip the
+    // subcritical gas-pipe flow without perturbing the interface fields or
+    // changing the gas bulk axial velocity. The raw multimode field is
+    // normalized on the actual mesh to max(sqrt(v^2+w^2)) = 0.03 Ug.
+    addGasTrip(mesh->Nlocal,
+               nrs->fluid->fieldOffset,
+               domainLength,
+               interfaceRadius,
+               mesh->o_x,
+               mesh->o_y,
+               mesh->o_z,
+               nrs->fluid->o_U);
+
+    auto o_crossflowMagnitude =
+        platform->deviceMemoryPool.reserve<dfloat>(mesh->Nlocal);
+    crossflowMagnitude(mesh->Nlocal,
+                       nrs->fluid->fieldOffset,
+                       nrs->fluid->o_U,
+                       o_crossflowMagnitude);
+    const dfloat rawCrossflowMaximum =
+        platform->linAlg->max(mesh->Nlocal,
+                              o_crossflowMagnitude,
+                              platform->comm.mpiComm());
+    if (rawCrossflowMaximum > 0.0) {
+      const dfloat tripScale = tripCrossflowVelocity/rawCrossflowMaximum;
+      auto o_uy = nrs->fluid->o_U.slice(
+          1*nrs->fluid->fieldOffset, mesh->Nlocal);
+      auto o_uz = nrs->fluid->o_U.slice(
+          2*nrs->fluid->fieldOffset, mesh->Nlocal);
+      platform->linAlg->scale(mesh->Nlocal, tripScale, o_uy);
+      platform->linAlg->scale(mesh->Nlocal, tripScale, o_uz);
+    }
   }
 
 
@@ -193,6 +244,7 @@ void UDF_Setup()
     printf("  Ul,mean/Ug        : %.8e\n", filmMeanVelocity);
     printf("  Ui/Ug             : %.8e\n", interfaceVelocity);
     printf("  Ug,center/Ug      : %.8e\n", interfaceVelocity + gasProfileAmplitude);
+    printf("  trip max Uperp/Ug : %.8e\n", tripCrossflowVelocity);
     printf("  film We           : %.8e\n", filmWeber);
     printf("  Re_tau,g          : %.8e\n", 0.5 * Reg * uTauGas);
     printf("  pressure force    : %.8e\n", targetPressureForce);
