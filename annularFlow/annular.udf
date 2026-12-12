@@ -1,7 +1,11 @@
 #include "lvlSet.hpp"
 #include <cmath>
+#include "../lvlSetDiagnostics.inc"
+#include "yp.inc"
 
 #ifdef __okl__
+#include "../lvlSetDiagnostics.oudf"
+#include "yp.oudf"
 #include "annular.oudf"
 #endif
 
@@ -33,14 +37,94 @@ static const dfloat tripCrossflowVelocity = 0.005;
 static const dfloat gasProfileRegularizationWidth = 0.007;
 static dfloat filmThickness;
 static dfloat interfaceRadius;
+static dfloat domainLength;
+
+// Independent, phase-weighted flow-rate controllers replace the fixed common
+// pressure gradient. They represent the independently supplied gas and liquid
+// streams in the experiment. Gravity remains an explicit acceleration in both
+// phases. A critically damped response time of 10 D/Ug is deliberately slow
+// enough not to suppress wave-scale fluctuations.
+static const dfloat controllerResponseTime = 10.0;
+static const dfloat controllerKp = 2.0/controllerResponseTime;
+static const dfloat controllerKi = 1.0/(controllerResponseTime*controllerResponseTime);
+static const dfloat gasAccelerationLimit = 0.05;
+static const dfloat liquidAccelerationLimit = 0.02;
+static dfloat gasControllerIntegral = 0.0;
+static dfloat liquidControllerIntegral = 0.0;
+static dfloat gasAcceleration = 0.0;
+static dfloat liquidAcceleration = 0.0;
+static dfloat gasMeanVelocity = 1.0;
+static dfloat liquidMeanVelocity = 0.0;
+static dfloat targetLiquidMeanVelocity = 0.0;
+static dfloat liquidVolume = 0.0;
+static int controllerLastStep = -1;
+static dfloat controllerPreviousTime = 0.0;
+static bool controllerInitialized = false;
 
 // Blasius interfacial friction used by the paper.
 static const dfloat frictionFactor = 0.08 * pow(Reg, -0.25);
 static const dfloat uTauGas = sqrt(0.5 * frictionFactor);
 static const dfloat interfacialShearDim = 0.5 * frictionFactor * rhoGasDim * gasVelocityDim * gasVelocityDim;
 
-// 4*tau_i/D in liquid-density normalization.
-static const dfloat targetPressureForce = 4.0 * uTauGas * uTauGas / rhoRatio;
+dfloat clampControllerAcceleration(const dfloat value, const dfloat limit)
+{
+  return fmax(-limit, fmin(limit, value));
+}
+
+void updatePhaseControllers(const dfloat time, const int tstep)
+{
+  if (tstep == controllerLastStep) {
+    return;
+  }
+
+  // The annular liquid film is the smaller phase; the gas core is the bulk
+  // phase. These averages use the smooth CLS phase fractions.
+  auto o_ux = nrs->fluid->o_U.slice(
+      0*nrs->fluid->fieldOffset, nrs->fluid->fieldOffset);
+  liquidMeanVelocity = lsDiagnostic::dispersedPhaseAverage(o_ux);
+  gasMeanVelocity = lsDiagnostic::bulkPhaseAverage(o_ux);
+
+  if (!controllerInitialized) {
+    controllerPreviousTime = time;
+    controllerInitialized = true;
+  } else {
+    const dfloat dtController = fmax(time - controllerPreviousTime, 0.0);
+    const dfloat gasError = 1.0 - gasMeanVelocity;
+    const dfloat liquidError = targetLiquidMeanVelocity - liquidMeanVelocity;
+
+    const dfloat gasIntegralCandidate =
+        gasControllerIntegral + dtController*gasError;
+    const dfloat liquidIntegralCandidate =
+        liquidControllerIntegral + dtController*liquidError;
+
+    // Initialize the gas controller with the Blasius pressure-force estimate,
+    // expressed as acceleration in excess of gravity. There is no liquid bias:
+    // its initialized developed profile already contains gravity and shear.
+    const dfloat gasBias = 4.0*uTauGas*uTauGas - 1.0/Fr;
+    const dfloat gasUnclamped = gasBias
+                              + controllerKp*gasError
+                              + controllerKi*gasIntegralCandidate;
+    const dfloat liquidUnclamped = controllerKp*liquidError
+                                 + controllerKi*liquidIntegralCandidate;
+
+    gasAcceleration =
+        clampControllerAcceleration(gasUnclamped, gasAccelerationLimit);
+    liquidAcceleration =
+        clampControllerAcceleration(liquidUnclamped, liquidAccelerationLimit);
+
+    // Conditional integration prevents wind-up if a startup transient reaches
+    // either acceleration bound.
+    if (gasAcceleration == gasUnclamped) {
+      gasControllerIntegral = gasIntegralCandidate;
+    }
+    if (liquidAcceleration == liquidUnclamped) {
+      liquidControllerIntegral = liquidIntegralCandidate;
+    }
+    controllerPreviousTime = time;
+  }
+
+  controllerLastStep = tstep;
+}
 
 dfloat developedFilmThickness()
 {
@@ -72,26 +156,24 @@ void uservp(double time)
 void preFluid(double time, int tstep)
 {
   auto mesh = nrs->meshV;
+  updatePhaseControllers(time, tstep);
+
   auto o_forceAcc = platform->deviceMemoryPool.reserve<dfloat>(nrs->fluid->fieldOffsetSum);
   platform->linAlg->fill(nrs->fluid->fieldOffsetSum, 0.0, o_forceAcc);
 
   lvlSet::applySurfaceTensionAcc(We, o_forceAcc);
 
-  // Positive x is vertically downward, so gravity assists the flow. Compensate
-  // gravity using the gas density so that the gas phase retains the target
-  // pressure-driven acceleration 4*uTauGas^2. Using the mixture-average
-  // density here would impose zero net mixture weight and reverse the much
-  // lighter gas phase when a liquid film is present.
+  // Positive x is vertically downward. The two controlled accelerations are
+  // smoothly blended with CLS: gas gets gravity + Ag, liquid gets gravity + Al.
+  // This is the periodic representation of the experiment's independently
+  // controlled gas and liquid supplies, rather than two mechanical pressures.
   auto o_fx = o_forceAcc.slice(0*nrs->fluid->fieldOffset, mesh->Nlocal);
-  platform->linAlg->add(mesh->Nlocal, 1.0/Fr, o_fx);
-
-  auto o_rho = nrs->fluid->o_prop.slice(1*nrs->fluid->fieldOffset, mesh->Nlocal);
-  const dfloat rhoGas = 1.0/rhoRatio;
-  const dfloat dpdx = targetPressureForce - rhoGas/Fr;
-
-  auto o_pressureAcc = platform->deviceMemoryPool.reserve<dfloat>(mesh->Nlocal);
-  platform->linAlg->adyz(mesh->Nlocal, dpdx, o_rho, o_pressureAcc);
-  platform->linAlg->axpby(mesh->Nlocal, 1.0, o_pressureAcc, 1.0, o_fx);
+  applyPhaseAccelerations(mesh->Nlocal,
+                          1.0/Fr,
+                          gasAcceleration,
+                          liquidAcceleration,
+                          nrs->scalar->o_solution("cls"),
+                          o_fx);
 
   platform->linAlg->axmyVector(mesh->Nlocal,
                                nrs->fluid->fieldOffset,
@@ -125,6 +207,11 @@ void UDF_Setup()
   auto mesh = nrs->meshV;
   filmThickness = developedFilmThickness();
   interfaceRadius = pipeRadius - filmThickness;
+
+  const dfloat domainOrigin = platform->linAlg->min(
+      mesh->Nlocal, mesh->o_x, platform->comm.mpiComm());
+  domainLength = platform->linAlg->max(
+      mesh->Nlocal, mesh->o_x, platform->comm.mpiComm()) - domainOrigin;
 
   // Dimensionless developed-film profile, with y=(R-r)/D:
   // u_l/Ug = Cg*(h*y-y^2/2) + Ct*y.
@@ -190,8 +277,6 @@ void UDF_Setup()
     // subcritical gas-pipe flow without perturbing the interface fields or
     // changing the gas bulk axial velocity. The raw multimode field is
     // normalized on the actual mesh to max(sqrt(v^2+w^2)) = 0.03 Ug.
-    const dfloat domainOrigin = platform->linAlg->min(mesh->Nlocal, mesh->o_x, platform->comm.mpiComm());
-    const dfloat domainLength = platform->linAlg->max(mesh->Nlocal, mesh->o_x, platform->comm.mpiComm()) - domainOrigin;
     addGasTrip(mesh->Nlocal,
                nrs->fluid->fieldOffset,
                domainOrigin,
@@ -223,6 +308,19 @@ void UDF_Setup()
     }
   }
 
+  // The paper prescribes Q_l through Re_l = Q_l/(pi*D*nu_l). In the present
+  // nondimensionalization Q_l* = pi*Re_l/Re. Since the periodic liquid volume
+  // is V_l = A_l*Lx, the equivalent phase-average target is Q_l*Lx/V_l.
+  liquidVolume = lsDiagnostic::enclosedVolume();
+  const dfloat targetLiquidFlux = M_PI*Rel/Re;
+  targetLiquidMeanVelocity =
+      targetLiquidFlux*domainLength/fmax(liquidVolume, 1.0e-14);
+
+  // Match the old turbulent-pressure estimate at the first fluid step; the
+  // feedback subsequently finds the acceleration required by the actual drag.
+  gasAcceleration = 4.0*uTauGas*uTauGas - 1.0/Fr;
+  liquidAcceleration = 0.0;
+
 
   if (platform->comm.mpiRank() == 0) {
     printf("Annular-film case\n");
@@ -244,16 +342,49 @@ void UDF_Setup()
     printf("  h/D               : %.8e\n", filmThickness);
     printf("  interface radius  : %.8e\n", interfaceRadius);
     printf("  Ul,mean/Ug        : %.8e\n", filmMeanVelocity);
+    printf("  Ul controller tgt : %.8e\n", targetLiquidMeanVelocity);
     printf("  Ui/Ug             : %.8e\n", interfaceVelocity);
     printf("  Ug,center/Ug      : %.8e\n", interfaceVelocity + gasProfileAmplitude);
     printf("  trip max Uperp/Ug : %.8e\n", tripCrossflowVelocity);
     printf("  film We           : %.8e\n", filmWeber);
     printf("  Re_tau,g          : %.8e\n", 0.5 * Reg * uTauGas);
-    printf("  pressure force    : %.8e\n", targetPressureForce);
+    printf("  initial Ag         : %.8e\n", gasAcceleration);
+    printf("  initial Al         : %.8e\n", liquidAcceleration);
+    printf("  controller tau     : %.8e\n", controllerResponseTime);
   }
 }
 
 void UDF_ExecuteStep(double time, int tstep)
 {
   lvlSet::solve(time);
+
+  if (tstep % 100 == 0) {
+    const dfloat monitoredLiquidVolume = lsDiagnostic::enclosedVolume();
+    auto o_ux = nrs->fluid->o_U.slice(
+        0*nrs->fluid->fieldOffset, nrs->fluid->fieldOffset);
+    const dfloat monitoredLiquidVelocity =
+        lsDiagnostic::dispersedPhaseAverage(o_ux);
+    const dfloat monitoredGasVelocity =
+        lsDiagnostic::bulkPhaseAverage(o_ux);
+    const dfloat liquidFlux =
+        monitoredLiquidVelocity*monitoredLiquidVolume/domainLength;
+    const dfloat computedRel = Re*liquidFlux/M_PI;
+    const dfloat computedReg = Reg*monitoredGasVelocity;
+
+    if (platform->comm.mpiRank() == 0) {
+      printf("Annular monitors step=%d time=%.8e\n", tstep, time);
+      printf("  Ug/Ug_ref         : %.8e  target: %.8e\n",
+             monitoredGasVelocity, 1.0);
+      printf("  Ul/Ug_ref         : %.8e  target: %.8e\n",
+             monitoredLiquidVelocity, targetLiquidMeanVelocity);
+      printf("  Re_g computed     : %.8e  target: %.8e\n",
+             computedReg, Reg);
+      printf("  Re_l computed     : %.8e  target: %.8e\n",
+             computedRel, Rel);
+      printf("  Ag / Al           : %.8e  %.8e\n",
+             gasAcceleration, liquidAcceleration);
+    }
+
+    y_p(time);
+  }
 }
