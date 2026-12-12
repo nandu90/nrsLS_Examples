@@ -29,7 +29,7 @@ static const dfloat We = rhoLiquidDim * gasVelocityDim * gasVelocityDim * diamet
 static const dfloat Fr = gasVelocityDim * gasVelocityDim / (gravityDim * diameterDim);
 
 static const dfloat pipeRadius = 0.5; 
-static const dfloat tripCrossflowVelocity = 0.03;
+static const dfloat tripCrossflowVelocity = 0.005;
 static const dfloat gasProfileRegularizationWidth = 0.007;
 static dfloat filmThickness;
 static dfloat interfaceRadius;
