@@ -5,7 +5,7 @@ userSections = tlsr, clsr, lvlset
 polynomialOrder = 7
 stopAt = endTime
 endTime = 100
-dt = initial=1e-6+targetCFL=0.4+max=2e-4
+dt = initial=1e-6+targetCFL=0.2+max=2e-4
 timeStepper = tombo2
 checkpointControl = simulationTime
 checkPointInterval = 1
@@ -45,5 +45,5 @@ solveFrequency = 2e-3
 residualTol = 1e-8
 
 [LVLSET]
-interfaceWidthFactor = 1.5
+interfaceWidthFactor = 1.8
 interfaceWidthMesh = mean

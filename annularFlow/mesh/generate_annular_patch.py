@@ -44,9 +44,8 @@ RADIAL_RATIO = 0.86
 CENTER_SCALE = 0.55
 QUADRANT_SCALE = 0.55
 
-# The .re2 export contains only element corners.  Order 2 adds exact-circle
-# midpoint nodes and lets the 3-D script write a separate coordinate field file
-# that carries the curved cylinder into NekRS.
+# Order 2 places the wall-edge midpoint nodes on the exact circle.  The 3-D
+# script exports these directly as Nek curved-side midpoint records in the .re2.
 GEOMETRY_ORDER = 2
 
 HERE = Path(__file__).resolve().parent

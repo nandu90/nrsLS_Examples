@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Extrude the annular-flow patch into a 15 D periodic pipe mesh.
+"""Extrude the annular-flow patch into a 10 D periodic pipe mesh.
 
 The cross-section comes from ``generate_annular_patch.py``.  The axial mesh
-uses 324 uniform elements (Delta x_e = 0.046296... D).  This is comparable to
+uses 275 uniform elements (Delta x_e = 0.036364... D).  This is comparable to
 the 0.036--0.046 D central-patch edge lengths, avoiding the large Jacobian jump
 that results when a refined cross-section is extruded into long axial cells.
 
 Both end planes are written as true Nek periodic boundaries: NekMeshPy checks
-their one-to-one correspondence under a 15 D translation and writes partner
+their one-to-one correspondence under a 10 D translation and writes partner
 element/face IDs into the .re2 boundary records.
 
-The .re2 format retains only linear element corners.  This script also writes
-``annular0.f00000`` containing the order-2 coordinate field.  Use it as the
-initial restart file to retain the curved cylindrical wall in NekRS.
+The cross-section is stored at geometry order 2.  NekMeshPy writes the curved
+edges directly into ``annular.re2`` as Nek ``m`` (midpoint) curve records, so
+NekRS reconstructs the cylindrical wall without a coordinate field file.
 """
 
 from __future__ import annotations
@@ -29,18 +29,16 @@ from nekmeshpy.hexmesh import Periodic
 from generate_annular_patch import build_patch
 
 
-LENGTH = 15.0
-N_AXIAL = 324
+LENGTH = 10.0
+N_AXIAL = 275
 AXIAL_ELEMENT_LENGTH = LENGTH / N_AXIAL
 
 RIPPLE_WAVELENGTH = 0.452
 DISTURBANCE_WAVELENGTH = 4.52
 
 HERE = Path(__file__).resolve().parent
-CASE_DIR = HERE.parent
-RE2_OUTPUT = CASE_DIR / "annular.re2"
+RE2_OUTPUT = HERE / "annular.re2"
 VTU_OUTPUT = HERE / "annular.vtu"
-FLD_OUTPUT = CASE_DIR / "annular0.f00000"
 
 GROUPS = {
     "wall": ("W  ", 1),
@@ -99,11 +97,6 @@ def _parse_args() -> argparse.Namespace:
         action="store_true",
         help="write only annular.re2 and skip the large ParaView file",
     )
-    parser.add_argument(
-        "--skip-fld",
-        action="store_true",
-        help="skip the curved-coordinate field file annular0.f00000",
-    )
     args = parser.parse_args()
     if args.quality_order < 0:
         parser.error("--quality-order must be non-negative")
@@ -129,18 +122,17 @@ def main() -> None:
         str(RE2_OUTPUT),
         bc=BC,
         periodic=periodic_pairs,
+        curved=True,
     )
-    if not args.skip_fld:
-        writer.to_fld(mesh, str(FLD_OUTPUT))
     if not args.skip_vtu:
         writer.to_vtu(mesh, str(VTU_OUTPUT), bc=GROUPS)
     written = time.perf_counter()
 
     print(f"wrote: {RE2_OUTPUT}")
-    if not args.skip_fld:
-        print(f"wrote: {FLD_OUTPUT}")
     if not args.skip_vtu:
         print(f"wrote: {VTU_OUTPUT}")
+    print(f"stored geometry order: {mesh.order}")
+    print("curved .re2 edges: enabled (Nek midpoint records)")
     print(f"pipe length: {LENGTH:.12g} D")
     print(f"axial elements: {N_AXIAL}")
     print(f"axial macro-element length: {AXIAL_ELEMENT_LENGTH:.12g} D")
