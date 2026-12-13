@@ -1,10 +1,10 @@
 #include "lvlSet.hpp"
 #include <cmath>
-#include "../lvlSetDiagnostics.inc"
+#include "lvlSetDiagnostics.inc"
 #include "yp.inc"
 
 #ifdef __okl__
-#include "../lvlSetDiagnostics.oudf"
+#include "lvlSetDiagnostics.oudf"
 #include "yp.oudf"
 #include "annular.oudf"
 #endif
