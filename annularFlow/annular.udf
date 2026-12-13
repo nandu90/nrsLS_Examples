@@ -77,8 +77,9 @@ void updatePhaseControllers(const dfloat time, const int tstep)
     return;
   }
 
-  // The annular liquid film is the smaller phase; the gas core is the bulk
-  // phase. These averages use the smooth CLS phase fractions.
+  // The annular liquid film is the smaller phase and the gas core is the bulk
+  // phase. Use the same smooth CLS weighting as the property interpolation and
+  // phase-selective forcing.
   auto o_ux = nrs->fluid->o_U.slice(
       0*nrs->fluid->fieldOffset, nrs->fluid->fieldOffset);
   liquidMeanVelocity = lsDiagnostic::dispersedPhaseAverage(o_ux);
@@ -248,8 +249,6 @@ void UDF_Setup()
 
   const bool restarting = !platform->options.getArgs("RESTART FILE NAME").empty();
   if (!restarting) {
-    platform->linAlg->fill(nrs->fluid->fieldOffsetSum, 0.0, nrs->fluid->o_U);
-
     auto o_tls = nrs->scalar->o_solution("tls");
     auto o_cls = nrs->scalar->o_solution("cls");
     initializeFilm(mesh->Nlocal,
@@ -258,6 +257,20 @@ void UDF_Setup()
                    mesh->o_z,
                    o_tls);
     lvlSet::initHeaviside(o_tls, o_cls);
+  }
+
+  // The paper prescribes Q_l through Re_l = Q_l/(pi*D*nu_l). In the present
+  // nondimensionalization Q_l* = pi*Re_l/Re. Since the periodic liquid volume
+  // is V_l = A_l*Lx, the equivalent smooth-CLS phase-average target is
+  // Q_l*Lx/V_l.
+  liquidVolume = lsDiagnostic::enclosedVolume();
+  const dfloat targetLiquidFlux = M_PI*Rel/Re;
+  targetLiquidMeanVelocity =
+      targetLiquidFlux*domainLength/fmax(liquidVolume, 1.0e-14);
+
+  if (!restarting) {
+    platform->linAlg->fill(nrs->fluid->fieldOffsetSum, 0.0, nrs->fluid->o_U);
+    auto o_cls = nrs->scalar->o_solution("cls");
 
     initializeVelocity(mesh->Nlocal,
                        nrs->fluid->fieldOffset,
@@ -269,14 +282,80 @@ void UDF_Setup()
                        interfaceVelocity,
                        gasProfileRegularization,
                        gasProfileAmplitude,
+                       o_cls,
                        mesh->o_y,
                        mesh->o_z,
                        nrs->fluid->o_U);
 
+    // Correct the two smooth CLS-weighted phase averages without changing the
+    // wall value or the interface value. The squared basis functions and the
+    // smooth CLS factors make both corrections vanish smoothly at their phase
+    // boundaries. Solving the 2x2 response accounts for diffuse overlap.
+    auto o_gasBasis =
+        platform->deviceMemoryPool.reserve<dfloat>(mesh->Nlocal);
+    auto o_liquidBasis =
+        platform->deviceMemoryPool.reserve<dfloat>(mesh->Nlocal);
+    initialVelocityCorrectionBasis(mesh->Nlocal,
+                                   pipeRadius,
+                                   filmThickness,
+                                   interfaceRadius,
+                                   gasProfileRegularization,
+                                   o_cls,
+                                   mesh->o_y,
+                                   mesh->o_z,
+                                   o_gasBasis,
+                                   o_liquidBasis);
+
+    auto o_ux = nrs->fluid->o_U.slice(
+        0*nrs->fluid->fieldOffset, nrs->fluid->fieldOffset);
+    const dfloat baseGasMean = lsDiagnostic::bulkPhaseAverage(o_ux);
+    const dfloat baseLiquidMean = lsDiagnostic::dispersedPhaseAverage(o_ux);
+    const dfloat gasFromGasBasis =
+        lsDiagnostic::bulkPhaseAverage(o_gasBasis);
+    const dfloat gasFromLiquidBasis =
+        lsDiagnostic::bulkPhaseAverage(o_liquidBasis);
+    const dfloat liquidFromGasBasis =
+        lsDiagnostic::dispersedPhaseAverage(o_gasBasis);
+    const dfloat liquidFromLiquidBasis =
+        lsDiagnostic::dispersedPhaseAverage(o_liquidBasis);
+    const dfloat determinant =
+        gasFromGasBasis*liquidFromLiquidBasis
+      - gasFromLiquidBasis*liquidFromGasBasis;
+    if (fabs(determinant) < 1.0e-14) {
+      if (platform->comm.mpiRank() == 0) {
+        fprintf(stderr,
+                "Initial smooth-CLS velocity correction is singular: "
+                "determinant=%.8e\n",
+                determinant);
+      }
+      MPI_Abort(platform->comm.mpiComm(), EXIT_FAILURE);
+    }
+    const dfloat gasResidual = 1.0 - baseGasMean;
+    const dfloat liquidResidual =
+        targetLiquidMeanVelocity - baseLiquidMean;
+    const dfloat gasCorrection =
+        (gasResidual*liquidFromLiquidBasis
+         - gasFromLiquidBasis*liquidResidual)/determinant;
+    const dfloat liquidCorrection =
+        (gasFromGasBasis*liquidResidual
+         - gasResidual*liquidFromGasBasis)/determinant;
+    correctInitialAxialVelocity(mesh->Nlocal,
+                                nrs->fluid->fieldOffset,
+                                gasCorrection,
+                                liquidCorrection,
+                                o_gasBasis,
+                                o_liquidBasis,
+                                nrs->fluid->o_U);
+
+    if (platform->comm.mpiRank() == 0) {
+      printf("  initial velocity corrections Agas/Aliq: %.8e %.8e\n",
+             gasCorrection, liquidCorrection);
+    }
+
     // Finite-amplitude, divergence-free cross-stream rolls trip the
     // subcritical gas-pipe flow without perturbing the interface fields or
     // changing the gas bulk axial velocity. The raw multimode field is
-    // normalized on the actual mesh to max(sqrt(v^2+w^2)) = 0.03 Ug.
+    // normalized on the actual mesh to the requested tripCrossflowVelocity.
     addGasTrip(mesh->Nlocal,
                nrs->fluid->fieldOffset,
                domainOrigin,
@@ -307,14 +386,6 @@ void UDF_Setup()
       platform->linAlg->scale(mesh->Nlocal, tripScale, o_uz);
     }
   }
-
-  // The paper prescribes Q_l through Re_l = Q_l/(pi*D*nu_l). In the present
-  // nondimensionalization Q_l* = pi*Re_l/Re. Since the periodic liquid volume
-  // is V_l = A_l*Lx, the equivalent phase-average target is Q_l*Lx/V_l.
-  liquidVolume = lsDiagnostic::enclosedVolume();
-  const dfloat targetLiquidFlux = M_PI*Rel/Re;
-  targetLiquidMeanVelocity =
-      targetLiquidFlux*domainLength/fmax(liquidVolume, 1.0e-14);
 
   // Match the old turbulent-pressure estimate at the first fluid step; the
   // feedback subsequently finds the acceleration required by the actual drag.
@@ -372,17 +443,15 @@ void UDF_ExecuteStep(double time, int tstep)
     const dfloat computedReg = Reg*monitoredGasVelocity;
 
     if (platform->comm.mpiRank() == 0) {
-      printf("Annular monitors step=%d time=%.8e\n", tstep, time);
-      printf("  Ug/Ug_ref         : %.8e  target: %.8e\n",
-             monitoredGasVelocity, 1.0);
-      printf("  Ul/Ug_ref         : %.8e  target: %.8e\n",
-             monitoredLiquidVelocity, targetLiquidMeanVelocity);
-      printf("  Re_g computed     : %.8e  target: %.8e\n",
-             computedReg, Reg);
-      printf("  Re_l computed     : %.8e  target: %.8e\n",
-             computedRel, Rel);
-      printf("  Ag / Al           : %.8e  %.8e\n",
-             gasAcceleration, liquidAcceleration);
+      printf("monitor step=%d time=%.8e Ug=%.8e Ug_target=%.8e "
+             "Ul=%.8e Ul_target=%.8e Reg=%.8e Reg_target=%.8e "
+             "Rel=%.8e Rel_target=%.8e Ag=%.8e Al=%.8e "
+             "liquid_volume=%.8e\n",
+             tstep, time, monitoredGasVelocity, 1.0,
+             monitoredLiquidVelocity, targetLiquidMeanVelocity,
+             computedReg, Reg, computedRel, Rel,
+             gasAcceleration, liquidAcceleration,
+             monitoredLiquidVolume);
     }
 
     y_p(time);

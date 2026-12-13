@@ -21,16 +21,73 @@
                                 const dfloat interfaceVelocity,
                                 const dfloat gasProfileRegularization,
                                 const dfloat gasProfileAmplitude,
+                                @ restrict const dfloat *CLS,
                                 @ restrict const dfloat *Y,
                                 @ restrict const dfloat *Z,
                                 @ restrict dfloat *U)
 {
   for (dlong n = 0; n < N; ++n; @tile(p_blockSize, @outer, @inner)) {
     const dfloat r = sqrt(Y[n]*Y[n] + Z[n]*Z[n]);
-    dfloat ux;
-
+    const dfloat q = r/interfaceRadius;
+    const dfloat oneSeventh = 1.0/7.0;
+    const dfloat regularizationPower =
+        pow(gasProfileRegularization, oneSeventh);
+    const dfloat profileDenominator =
+        pow(1.0 + gasProfileRegularization, oneSeventh) -
+        regularizationPower;
+    dfloat gasVelocity;
     if (r <= interfaceRadius) {
-      // Center-symmetric regularized one-seventh-power gas profile.
+      const dfloat profileShape =
+          (pow(1.0 - q*q + gasProfileRegularization, oneSeventh) -
+           regularizationPower) /
+          profileDenominator;
+      gasVelocity = interfaceVelocity + gasProfileAmplitude*profileShape;
+    } else {
+      // C1 extension of the gas profile through the diffuse interface.
+      const dfloat interfaceSlope =
+          gasProfileAmplitude*(-2.0*oneSeventh/interfaceRadius)*
+          pow(gasProfileRegularization, oneSeventh - 1.0)/
+          profileDenominator;
+      gasVelocity = interfaceVelocity
+                  + interfaceSlope*(r - interfaceRadius);
+    }
+
+    // Smooth polynomial extension of the developed liquid profile through the
+    // diffuse interface. Both extensions equal interfaceVelocity at r=Ri.
+    const dfloat wallDistance = pipeRadius - r;
+    const dfloat liquidVelocity =
+        liquidGravityCoefficient*
+            (filmThickness*wallDistance - 0.5*wallDistance*wallDistance)
+      + liquidShearCoefficient*wallDistance;
+    const dfloat liquidFraction = CLS[n];
+    const dfloat ux = (1.0 - liquidFraction)*gasVelocity
+                    + liquidFraction*liquidVelocity;
+
+    U[n + 0*offset] = ux;
+    U[n + 1*offset] = 0.0;
+    U[n + 2*offset] = 0.0;
+  }
+}
+
+@kernel void initialVelocityCorrectionBasis(
+    const dlong N,
+    const dfloat pipeRadius,
+    const dfloat filmThickness,
+    const dfloat interfaceRadius,
+    const dfloat gasProfileRegularization,
+    @ restrict const dfloat *CLS,
+    @ restrict const dfloat *Y,
+    @ restrict const dfloat *Z,
+    @ restrict dfloat *GASBASIS,
+    @ restrict dfloat *LIQUIDBASIS)
+{
+  for (dlong n = 0; n < N; ++n; @tile(p_blockSize, @outer, @inner)) {
+    const dfloat r = sqrt(Y[n]*Y[n] + Z[n]*Z[n]);
+    const dfloat liquidFraction = CLS[n];
+    const dfloat gasFraction = 1.0 - liquidFraction;
+
+    dfloat gasBasis = 0.0;
+    if (r < interfaceRadius) {
       const dfloat q = r/interfaceRadius;
       const dfloat oneSeventh = 1.0/7.0;
       const dfloat regularizationPower =
@@ -40,17 +97,34 @@
            regularizationPower) /
           (pow(1.0 + gasProfileRegularization, oneSeventh) -
            regularizationPower);
-      ux = interfaceVelocity + gasProfileAmplitude*profileShape;
-    } else {
-      // Developed gravity/shear-driven liquid film; y=0 at the wall.
-      const dfloat wallDistance = pipeRadius - r;
-      ux = liquidGravityCoefficient * (filmThickness*wallDistance - 0.5*wallDistance*wallDistance) +
-           liquidShearCoefficient * wallDistance;
+      gasBasis = gasFraction*profileShape*profileShape;
     }
 
-    U[n + 0*offset] = ux;
-    U[n + 1*offset] = 0.0;
-    U[n + 2*offset] = 0.0;
+    dfloat liquidBasis = 0.0;
+    const dfloat wallDistance = pipeRadius - r;
+    if (wallDistance > 0.0 && wallDistance < filmThickness) {
+      const dfloat s = wallDistance/filmThickness;
+      const dfloat shape = 4.0*s*(1.0 - s);
+      liquidBasis = liquidFraction*shape*shape;
+    }
+
+    GASBASIS[n] = gasBasis;
+    LIQUIDBASIS[n] = liquidBasis;
+  }
+}
+
+@kernel void correctInitialAxialVelocity(
+    const dlong N,
+    const dlong offset,
+    const dfloat gasCoefficient,
+    const dfloat liquidCoefficient,
+    @ restrict const dfloat *GASBASIS,
+    @ restrict const dfloat *LIQUIDBASIS,
+    @ restrict dfloat *U)
+{
+  for (dlong n = 0; n < N; ++n; @tile(p_blockSize, @outer, @inner)) {
+    U[n + 0*offset] += gasCoefficient*GASBASIS[n]
+                     + liquidCoefficient*LIQUIDBASIS[n];
   }
 }
 
