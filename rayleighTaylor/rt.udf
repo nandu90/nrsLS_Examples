@@ -10,7 +10,7 @@ static dfloat rhoRatio, muRatio, Re;
 
 void uservp(double time)
 {
-  lvlSet::updateProperties(rhoRatio, muRatio, Re);
+  lvlSet::updateProperties(Re);
 }
 
 void userf(double time)
@@ -36,16 +36,6 @@ void UDF_Setup()
 
   auto mesh = nrs->meshV;
 
-  lvlSet::setup();
-
-  if (platform->options.getArgs("RESTART FILE NAME").empty()) {
-    auto o_tls = nrs->scalar->o_solution("tls");
-    auto o_cls = nrs->scalar->o_solution("cls");
-
-    tlsic(mesh->Nlocal, mesh->o_x, mesh->o_y, o_tls);
-    lvlSet::initHeaviside(o_tls, o_cls);
-  }
-
   const dfloat At = 0.5;
   const dfloat rhog = 1.0;
   const dfloat rhol = (1.0 + At) * rhog / (1.0 - At);
@@ -56,6 +46,16 @@ void UDF_Setup()
   Re = 3000.0 / (pow(d,1.5) * sqrt(gcc));
   rhoRatio = rhol / rhog;
   muRatio = 1.0;
+
+  lvlSet::setup(rhoRatio, muRatio);
+
+  if (platform->options.getArgs("RESTART FILE NAME").empty()) {
+    auto o_tls = nrs->scalar->o_solution("tls");
+    auto o_cls = nrs->scalar->o_solution("cls");
+
+    tlsic(mesh->Nlocal, mesh->o_x, mesh->o_y, o_tls);
+    lvlSet::initHeaviside(o_tls, o_cls);
+  }
 
   /* platform->app->bc->o_usrwrk.resize(mesh->Nlocal); */
 }

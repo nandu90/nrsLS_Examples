@@ -57,7 +57,7 @@ void UDF_Setup()
   platform->linAlg->rescale(0.0, zlength, mesh->o_z, platform->comm.mpiComm());
 
   if (ciMode == 2) {
-    lvlSet::setup(); 
+    lvlSet::setup(1.0, 1.0); 
   }
 
   if (platform->options.getArgs("RESTART FILE NAME").empty()) {

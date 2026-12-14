@@ -311,7 +311,7 @@ void updateForcingCoefficient(occa::memory o_forceAcc)
 }
 void uservp(double time)
 {
-  lvlSet::updateProperties(rhoRatio, muRatio, Re);
+  lvlSet::updateProperties(Re);
 }
 
 void preFluid(double time, int tstep)
@@ -380,7 +380,7 @@ void UDF_Setup()
   platform->linAlg->rescale(-M_PI, M_PI, mesh->o_y, platform->comm.mpiComm());
   platform->linAlg->rescale(-M_PI, M_PI, mesh->o_z, platform->comm.mpiComm());
 
-  lvlSet::setup();
+  lvlSet::setup(rhoRatio, muRatio);
 
   auto o_tls = nrs->scalar->o_solution("tls");
   auto o_cls = nrs->scalar->o_solution("cls");

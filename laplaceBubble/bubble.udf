@@ -16,7 +16,7 @@ static dfloat deltaP;
 
 void uservp(double time)
 {
-  lvlSet::updateProperties(rhoRatio, muRatio, Re);
+  lvlSet::updateProperties(Re);
 }
 
 void preFluid(double time, int tstep)
@@ -58,7 +58,7 @@ void UDF_Setup()
 
   auto mesh = nrs->meshV;
 
-  lvlSet::setup();
+  lvlSet::setup(rhoRatio, muRatio);
 
   if (ciMode) {
     ciSetup(platform->comm.mpiComm(), platform->options);

@@ -131,7 +131,7 @@ void updatePhaseControllers(const dfloat time, const int tstep)
 
 void uservp(double time)
 {
-  lvlSet::updateProperties(rhoRatio, muRatio, Re);
+  lvlSet::updateProperties(Re);
 }
 
 void preFluid(double time, int tstep)
@@ -188,7 +188,7 @@ void UDF_Setup()
     - platform->linAlg->min(
       mesh->Nlocal, mesh->o_x, platform->comm.mpiComm());
 
-  lvlSet::setup();
+  lvlSet::setup(rhoRatio, muRatio);
 
   const bool restarting =
       !platform->options.getArgs("RESTART FILE NAME").empty();

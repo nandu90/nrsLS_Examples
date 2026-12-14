@@ -26,7 +26,7 @@ void UDF_Setup()
   const dfloat zlength = 1./pow(totalel, 0.5);
   platform->linAlg->rescale(0.0, zlength, mesh->o_z, platform->comm.mpiComm());
 
-  lvlSet::setup();
+  lvlSet::setup(1.0, 1.0);
 
   if (platform->options.getArgs("RESTART FILE NAME").empty()) {
     auto o_tls = nrs->scalar->o_solution("tls");

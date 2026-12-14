@@ -12,7 +12,7 @@ static dfloat gdim;
 
 void uservp(double time)
 {
-  lvlSet::updateProperties(rhoRatio, muRatio, Re);
+  lvlSet::updateProperties(Re);
 }
 
 void userf(double time)
@@ -66,19 +66,6 @@ void UDF_Setup()
 
   auto mesh = nrs->meshV;
 
-  lvlSet::setup();
-
-  if (platform->options.getArgs("RESTART FILE NAME").empty()) {
-    auto o_tls = nrs->scalar->o_solution("tls");
-    auto o_cls = nrs->scalar->o_solution("cls");
-
-    tlsic(mesh->Nlocal, mesh->o_x, mesh->o_y, mesh->o_z, o_tls);
-    lvlSet::initHeaviside(o_tls, o_cls);
-  }
-
-  /* // Write the initial condition to file. */
-  /* nrs->writeCheckpoint(0.0, 0); */
-
   // gravitational acceleration, m/s^2
   // Length scale: injector diameter D_inj = 5 mm.
   // Velocity scale: injector velocity U_inj = 0.1 m/s.
@@ -103,6 +90,19 @@ void UDF_Setup()
   Eo = (rhol - rhog) * gdim * lenScale * lenScale / sigma;
   Mo = gdim * pow(mul, 4.0) * (rhol - rhog) / (rhol * rhol * pow(sigma, 3.0));
   Ca = mul * velScale / sigma;
+
+  lvlSet::setup(rhoRatio, muRatio);
+
+  if (platform->options.getArgs("RESTART FILE NAME").empty()) {
+    auto o_tls = nrs->scalar->o_solution("tls");
+    auto o_cls = nrs->scalar->o_solution("cls");
+
+    tlsic(mesh->Nlocal, mesh->o_x, mesh->o_y, mesh->o_z, o_tls);
+    lvlSet::initHeaviside(o_tls, o_cls);
+  }
+
+  /* // Write the initial condition to file. */
+  /* nrs->writeCheckpoint(0.0, 0); */
 
   if(platform->comm.mpiRank() == 0) {
     printf("UDF setup complete\n");
