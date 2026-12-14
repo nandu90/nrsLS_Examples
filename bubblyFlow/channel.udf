@@ -98,7 +98,7 @@ void initializeBubbleFields()
 
 void uservp(double time)
 {
-  lvlSet::updateProperties(rhoRatio, muRatio, Re/2.0);
+  lvlSet::updateProperties(Re/2.0);
 
   // Re is based on the full channel height 2*delta, so the liquid thermal
   // diffusivity based on delta and Ub is 2/(Re*Pr). Gas coefficients follow
@@ -231,7 +231,7 @@ void UDF_Setup()
   nearWallStretching(mesh->Nlocal, betam, mesh->o_y);
   platform->linAlg->rescale(-pi/2.0, pi/2.0, mesh->o_z, platform->comm.mpiComm()); 
 
-  lvlSet::setup();
+  lvlSet::setup(rhoRatio, muRatio);
 
   auto o_tls = nrs->scalar->o_solution("tls");
   auto o_cls = nrs->scalar->o_solution("cls");

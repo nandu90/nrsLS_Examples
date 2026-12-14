@@ -28,7 +28,7 @@ void UDF_Setup()
     stretchMesh(mesh->Nlocal, 2.0, -2.0, 2.0, mesh->o_x);
   }
 
-  lvlSet::setup();
+  lvlSet::setup(1.0, 1.0);
 
   if (ciMode) {
     ciSetup(platform->comm.mpiComm(), platform->options);

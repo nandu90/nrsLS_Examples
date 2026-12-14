@@ -121,7 +121,7 @@ void writeInterfaceLocation(double time)
 
 void uservp(double time)
 {
-  lvlSet::updateProperties(rhoRatio, muRatio, Re);
+  lvlSet::updateProperties(Re);
 }
 
 void userf(double time)
@@ -174,18 +174,6 @@ void UDF_Setup()
 
   auto mesh = nrs->meshV;
 
-  lvlSet::setup();
-
-  if (platform->options.getArgs("RESTART FILE NAME").empty()) {
-    auto o_tls = nrs->scalar->o_solution("tls");
-    auto o_cls = nrs->scalar->o_solution("cls");
-
-    tlsic(mesh->Nlocal, mesh->o_x, mesh->o_y, o_tls);
-    lvlSet::initHeaviside(o_tls, o_cls);
-  }
-
-  setupInterfaceTracker();
-
   //Dimensionless params
   const dfloat lenScale = 0.05715;
   const dfloat gdim = 9.81;
@@ -203,6 +191,19 @@ void UDF_Setup()
   Re = rhol * velScale * lenScale / mul;
   Fr = velScale * velScale / (gdim * lenScale);
   We = lenScale * rhol * velScale * velScale / sigma;
+
+  lvlSet::setup(rhoRatio, muRatio);
+
+  if (platform->options.getArgs("RESTART FILE NAME").empty()) {
+    auto o_tls = nrs->scalar->o_solution("tls");
+    auto o_cls = nrs->scalar->o_solution("cls");
+
+    tlsic(mesh->Nlocal, mesh->o_x, mesh->o_y, o_tls);
+    lvlSet::initHeaviside(o_tls, o_cls);
+  }
+
+  setupInterfaceTracker();
+
 }
 
 void UDF_ExecuteStep(double time, int tstep)
