@@ -1,0 +1,55 @@
+userSections = tlsr, clsr, lvlset
+
+[GENERAL]
+startFrom = "singlePhase.fld" + time=0
+polynomialOrder = 9
+stopAt = numSteps
+numSteps = 1000
+dt = initial=1.0e-5+targetCFL=0.4+max=2.0e-4
+timeStepper = tombo2
+
+scalars = tls, cls
+
+[MESH]
+# Strong scaling and weak-scaling level 2. Use 2 for weak level 1 and
+# comment this line for weak level 0.
+hRefine = 2, 2
+
+[PROBLEMTYPE]
+equation = navierStokes+variableViscosity
+
+[FLUID VELOCITY]
+boundaryTypeMap = zeroDirichlet
+residualTol = 1e-8
+density = 1.0
+viscosity = -2800.0
+
+[FLUID PRESSURE]
+residualTol = 1e-6
+
+[SCALAR TLS]
+boundaryTypeMap = zeroNeumann
+transportCoeff = 1.0
+diffusionCoeff = 1e-10
+residualTol = 1e-8
+regularization = svv+scalingCoeff=1.0+filterPower=2.0
+
+[SCALAR CLS]
+boundaryTypeMap = udfDirichlet
+transportCoeff = 1.0
+diffusionCoeff = 1e-10
+residualTol = 1e-8
+regularization = svv+scalingCoeff=1.0+filterPower=2.0
+
+[TLSR]
+solveFrequency = 2e-2
+residualTol = 1e-8
+
+[CLSR]
+boundaryTypeMap = zeroNeumann
+solveFrequency = 2e-3
+residualTol = 1e-8
+
+[LVLSET]
+interfaceWidthFactor = 1.4
+interfaceWidthMesh = mean

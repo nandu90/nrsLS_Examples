@@ -1,0 +1,40 @@
+@kernel void tlsic(const dlong N,
+                   const dlong nBubbles,
+                   const dfloat rBubble,
+                   @ restrict const dfloat *coord,
+                   @ restrict const dfloat *X,
+                   @ restrict const dfloat *Y,
+                   @ restrict const dfloat *Z,
+                   @ restrict dfloat *S)
+{
+  for (dlong n = 0; n < N; ++n; @tile(p_blockSize, @outer, @inner)) {
+    const dfloat x = X[n];
+    const dfloat y = Y[n];
+    const dfloat z = Z[n];
+
+    dfloat phi = 1e20;
+    for (dlong b = 0; b < nBubbles; ++b) {
+      const dfloat dx = x - coord[3*b + 0];
+      const dfloat dy = y - coord[3*b + 1];
+      const dfloat dz = z - coord[3*b + 2];
+      phi = fmin(phi, sqrt(dx*dx + dy*dy + dz*dz) - rBubble);
+    }
+    S[n] = phi;
+  }
+}
+
+@kernel void nearWallStretching(const dlong N,
+                                const dfloat betam,
+                                @ restrict dfloat *Y)
+{
+  for (dlong n = 0; n < N; ++n; @tile(p_blockSize, @outer, @inner)) {
+    Y[n] = tanh(betam*Y[n])/tanh(betam);
+  }
+}
+
+void udfDirichlet(bcData *bc)
+{
+  if (isField("scalar cls") || isField("clsr")) {
+    bc->sScalar = 1.0;
+  }
+}
