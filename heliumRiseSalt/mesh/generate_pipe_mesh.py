@@ -2,9 +2,10 @@
 """Generate the dimensional periodic helium-rise pipe mesh with NekMeshPy.
 
 The experiment used a quartz tube with a 19.4 mm inner diameter.  This mesh
-uses a 50 mm periodic modeled length and a nearly uniform
-all-hex O-grid: uniform radial spacing, uniform axial spacing, and no wall
-clustering.  Coordinates are written in metres and are nondimensionalized by
+uses a 50 mm periodic modeled length and an axially refined all-hex O-grid:
+uniform radial spacing, uniform axial spacing, and no wall clustering.  The
+target axial element length is about half the representative cross-sectional
+edge length.  Coordinates are written in metres and are nondimensionalized by
 the bubble diameter later in the UDF.
 
 The cylindrical surface is a no-slip wall and the two axial planes form a
@@ -31,14 +32,16 @@ PIPE_DIAMETER = 19.4e-3
 PIPE_RADIUS = 0.5 * PIPE_DIAMETER
 PIPE_LENGTH = 50.0e-3
 
-# N_AXIAL is the governing resolution parameter. Cross-sectional counts scale
-# from the validated 100-layer mesh so that refining the axial direction also
-# preserves approximately the same three-dimensional element aspect ratios.
+# N_AXIAL is the governing resolution parameter.  At the reference resolution,
+# doubling the old axial count (150 -> 300) halves the axial element length,
+# while halving the old lateral counts (36 -> 18 and 29 -> about 15) roughly
+# doubles the cross-sectional element size.  Scaling all three counts from this
+# new reference preserves these intended aspect ratios during later refinement.
 # The O-grid topology necessarily introduces modest size variation in its core.
-N_AXIAL = 150
-REFERENCE_N_AXIAL = 100
-REFERENCE_N_SIDE = 24
-REFERENCE_N_RADIAL = 19
+N_AXIAL = 300
+REFERENCE_N_AXIAL = 300
+REFERENCE_N_SIDE = 18
+REFERENCE_N_RADIAL = 15
 
 RESOLUTION_SCALE = N_AXIAL / REFERENCE_N_AXIAL
 N_SIDE = max(2, math.ceil(REFERENCE_N_SIDE * RESOLUTION_SCALE))
