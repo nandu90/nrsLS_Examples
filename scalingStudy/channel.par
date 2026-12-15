@@ -1,19 +1,21 @@
 userSections = tlsr, clsr, lvlset
 
 [GENERAL]
-startFrom = "singlePhase.fld" + time=0
+startFrom = "channel.fld"
 polynomialOrder = 9
 stopAt = numSteps
 numSteps = 1000
-dt = initial=1.0e-5+targetCFL=0.4+max=2.0e-4
+dt = initial=1.0e-6+targetCFL=0.4+max=2.0e-4
 timeStepper = tombo2
+
+checkpointInterval = -1
 
 scalars = tls, cls
 
 [MESH]
 # Strong scaling and weak-scaling level 2. Use 2 for weak level 1 and
 # comment this line for weak level 0.
-hRefine = 2, 2
+hRefine = 4
 
 [PROBLEMTYPE]
 equation = navierStokes+variableViscosity

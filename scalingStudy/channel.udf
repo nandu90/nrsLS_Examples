@@ -11,7 +11,7 @@
 
 // Retain velocity and pressure from the single-phase restart, but create the
 // same deterministic 18% phase distribution for every benchmark run.
-static const bool initializeBubbles = true;
+static const bool initializeBubbles = false;
 
 static const dfloat Re = 5600.0;
 static const dfloat Re_tau = 280.0;
@@ -150,20 +150,14 @@ void UDF_Setup()
   nearWallStretching(mesh->Nlocal, betam, mesh->o_y);
   platform->linAlg->rescale(-M_PI/2.0, M_PI/2.0, mesh->o_z, platform->comm.mpiComm());
 
-  // Revised level-set API: phase-property ratios are registered at setup;
-  // updateProperties() subsequently needs only the Reynolds number.
   lvlSet::setup(rhoRatio, muRatio);
 
-  const bool restarting =
-      !platform->options.getArgs("RESTART FILE NAME").empty();
+  const bool restarting = !platform->options.getArgs("RESTART FILE NAME").empty();
 
   if (!restarting) {
-    auto o_ux = nrs->fluid->o_U.slice(
-        0*nrs->fluid->fieldOffset, mesh->Nlocal);
-    auto o_uy = nrs->fluid->o_U.slice(
-        1*nrs->fluid->fieldOffset, mesh->Nlocal);
-    auto o_uz = nrs->fluid->o_U.slice(
-        2*nrs->fluid->fieldOffset, mesh->Nlocal);
+    auto o_ux = nrs->fluid->o_U.slice(0 * nrs->fluid->fieldOffset, mesh->Nlocal);
+    auto o_uy = nrs->fluid->o_U.slice(1 * nrs->fluid->fieldOffset, mesh->Nlocal);
+    auto o_uz = nrs->fluid->o_U.slice(2 * nrs->fluid->fieldOffset, mesh->Nlocal);
     platform->linAlg->fill(mesh->Nlocal, 0.0, o_ux);
     platform->linAlg->fill(mesh->Nlocal, 0.0, o_uy);
     platform->linAlg->fill(mesh->Nlocal, 0.0, o_uz);
