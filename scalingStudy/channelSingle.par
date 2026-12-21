@@ -1,0 +1,28 @@
+[GENERAL]
+startFrom = "channel.fld" + u
+polynomialOrder = 9
+stopAt = numSteps
+numSteps = 1000
+dt = initial=1.0e-6+targetCFL=0.4+max=2.0e-4
+timeStepper = tombo2
+
+checkpointInterval = -1
+
+udf = "channelSingle.udf"
+usr = "channel.usr"
+
+[MESH]
+file = "channel.re2"
+hRefine = 4
+
+[PROBLEMTYPE]
+equation = navierStokes
+
+[FLUID VELOCITY]
+boundaryTypeMap = zeroDirichlet
+residualTol = 1e-6
+density = 1.0
+viscosity = -2800.0
+
+[FLUID PRESSURE]
+residualTol = 1e-4
