@@ -45,30 +45,20 @@
   }
 }
 
-@kernel void setDistantWallCls(const dlong Nelements,
-                               const int wallBoundaryId,
-                               const dfloat bubbleY,
-                               const dfloat axialLength,
-                               const dfloat halfWindow,
-                               @ restrict const dfloat *Y,
-                               @ restrict const dlong *vmapM,
-                               @ restrict const int *EToB,
-                               @ restrict dfloat *CLS)
+@kernel void clampDistantCls(const dlong N,
+                             const dfloat bubbleY,
+                             const dfloat axialLength,
+                             const dfloat halfWindow,
+                             const dfloat minimumCls,
+                             @ restrict const dfloat *Y,
+                             @ restrict dfloat *CLS)
 {
-  for (dlong e = 0; e < Nelements; ++e; @outer(0)) {
-    for (int t = 0; t < p_Nfp; ++t; @inner(0)) {
-      for (int f = 0; f < p_Nfaces; ++f) {
-        if (EToB[f + p_Nfaces * e] == wallBoundaryId) {
-          const dlong sid = t + p_Nfp * (f + p_Nfaces * e);
-          const dlong idM = vmapM[sid];
-          dfloat axialDistance = fabs(Y[idM] - bubbleY);
-          axialDistance = fmin(axialDistance, axialLength - axialDistance);
+  for (dlong n = 0; n < N; ++n; @tile(p_blockSize, @outer, @inner)) {
+    dfloat axialDistance = fabs(Y[n] - bubbleY);
+    axialDistance = fmin(axialDistance, axialLength - axialDistance);
 
-          if (axialDistance > halfWindow) {
-            CLS[idM] = 1.0;
-          }
-        }
-      }
+    if (axialDistance > halfWindow) {
+      CLS[n] = fmax(minimumCls, CLS[n]);
     }
   }
 }

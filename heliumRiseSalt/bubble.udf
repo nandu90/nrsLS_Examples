@@ -57,22 +57,20 @@ dfloat periodicBubbleY()
   return axialMin + axialLength * angle / (2.0 * std::acos(-1.0));
 }
 
-void removeDistantWallInterfaces()
+void removeDistantInterfaces()
 {
   auto mesh = nrs->scalar->meshV;
-  const int wallBoundaryId = 1;
-  const dfloat halfWindow = 2.0; // 2 bubble diameters on either side
+  const dfloat halfWindow = 3.0; // 3 bubble diameters on either side
+  const dfloat minimumCls = 0.9;
   const dfloat bubbleY = periodicBubbleY();
 
-  setDistantWallCls(mesh->Nelements,
-                    wallBoundaryId,
-                    bubbleY,
-                    axialLength,
-                    halfWindow,
-                    mesh->o_y,
-                    mesh->o_vmapM,
-                    mesh->o_EToB,
-                    nrs->scalar->o_solution("cls"));
+  clampDistantCls(mesh->Nlocal,
+                  bubbleY,
+                  axialLength,
+                  halfWindow,
+                  minimumCls,
+                  mesh->o_y,
+                  nrs->scalar->o_solution("cls"));
 }
 
 
@@ -312,7 +310,7 @@ void UDF_ExecuteStep(double time, int tstep)
   }
   lvlSet::solve(time);
 
-  removeDistantWallInterfaces();
+  removeDistantInterfaces();
 
   writeBubbleDiagnostics(time);
 
