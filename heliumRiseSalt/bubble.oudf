@@ -27,6 +27,52 @@
   }
 }
 
+@kernel void bubblePeriodicAxialMoments(const dlong N,
+                                        const dfloat yMin,
+                                        const dfloat axialLength,
+                                        @ restrict const dfloat *Y,
+                                        @ restrict const dfloat *CLS,
+                                        @ restrict dfloat *COSMOMENT,
+                                        @ restrict dfloat *SINMOMENT)
+{
+  for (dlong n = 0; n < N; ++n; @tile(p_blockSize, @outer, @inner)) {
+    const dfloat pi = 3.14159265358979323846;
+    const dfloat cls = fmax(0.0, fmin(1.0, CLS[n]));
+    const dfloat bubbleFraction = 1.0 - cls;
+    const dfloat theta = 2.0 * pi * (Y[n] - yMin) / axialLength;
+    COSMOMENT[n] = bubbleFraction * cos(theta);
+    SINMOMENT[n] = bubbleFraction * sin(theta);
+  }
+}
+
+@kernel void setDistantWallCls(const dlong Nelements,
+                               const int wallBoundaryId,
+                               const dfloat bubbleY,
+                               const dfloat axialLength,
+                               const dfloat halfWindow,
+                               @ restrict const dfloat *Y,
+                               @ restrict const dlong *vmapM,
+                               @ restrict const int *EToB,
+                               @ restrict dfloat *CLS)
+{
+  for (dlong e = 0; e < Nelements; ++e; @outer(0)) {
+    for (int t = 0; t < p_Nfp; ++t; @inner(0)) {
+      for (int f = 0; f < p_Nfaces; ++f) {
+        if (EToB[f + p_Nfaces * e] == wallBoundaryId) {
+          const dlong sid = t + p_Nfp * (f + p_Nfaces * e);
+          const dlong idM = vmapM[sid];
+          dfloat axialDistance = fabs(Y[idM] - bubbleY);
+          axialDistance = fmin(axialDistance, axialLength - axialDistance);
+
+          if (axialDistance > halfWindow) {
+            CLS[idM] = 1.0;
+          }
+        }
+      }
+    }
+  }
+}
+
 @kernel void bubbleBuoyancyAcc(const dlong N,
                                const dlong offset,
                                const dfloat Fr,
