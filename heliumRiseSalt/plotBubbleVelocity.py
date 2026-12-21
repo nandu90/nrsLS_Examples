@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plot nondimensional bubble rise velocity from bubble.dat.
+"""Plot bubble velocity, radial location, area, and volume error from bubble.dat.
 
 The experimental reference is the measured terminal velocity reported by
 Chavez et al. (2021): 228.69 +/- 42.10 mm/s.  Both values are normalized by
@@ -23,6 +23,8 @@ COLORS = ["#0072B2", "#D55E00", "#009E73", "#CC0000", "#990099"]
 GRAVITY = 9.81
 BUBBLE_DIAMETER = 5.0e-3
 VELOCITY_SCALE = np.sqrt(GRAVITY * BUBBLE_DIAMETER)
+PIPE_DIAMETER = 19.4e-3
+PIPE_RADIUS_ND = 0.5 * PIPE_DIAMETER / BUBBLE_DIAMETER
 
 EXPERIMENT_VELOCITY = 228.69e-3
 EXPERIMENT_STD = 42.10e-3
@@ -81,7 +83,9 @@ def plotnow(fname, xlabel, ylabel, x, y, labels,
         )
 
     ax.grid()
-    ax.legend(loc="best", fontsize=12)
+    handles, legend_labels = ax.get_legend_handles_labels()
+    if handles:
+        ax.legend(handles, legend_labels, loc="best", fontsize=12)
     fig.savefig(str(fname) + ".pdf", bbox_inches="tight", dpi=100)
     fig.savefig(str(fname) + ".png", bbox_inches="tight", dpi=100)
     plt.close(fig)
@@ -100,35 +104,67 @@ def arguments():
         "--output",
         type=Path,
         default=here / "bubbleVelocity",
-        help="output basename without extension (default: bubbleVelocity)",
+        help="velocity-plot basename without extension (default: bubbleVelocity)",
+    )
+    parser.add_argument(
+        "--area-output",
+        type=Path,
+        default=here / "bubbleArea",
+        help="area-plot basename without extension (default: bubbleArea)",
+    )
+    parser.add_argument(
+        "--volume-output",
+        type=Path,
+        default=here / "bubbleVolumeError",
+        help=("volume-error plot basename without extension "
+              "(default: bubbleVolumeError)"),
+    )
+    parser.add_argument(
+        "--radial-output",
+        type=Path,
+        default=here / "bubbleRadialLocation",
+        help=("radial-location plot basename without extension "
+              "(default: bubbleRadialLocation)"),
     )
     parser.add_argument("--t-min", type=float, default=None)
     parser.add_argument("--t-max", type=float, default=None)
     return parser.parse_args()
 
 
-def read_velocity(filename, t_min=None, t_max=None):
+def read_history(filename, t_min=None, t_max=None):
     values = np.loadtxt(filename, comments="#", ndmin=2)
-    if values.shape[1] < 6:
+    if values.shape[1] < 10:
         raise RuntimeError(
-            f"Expected at least 6 columns in {filename}, got {values.shape[1]}"
+            f"Expected at least 10 columns in {filename}, got {values.shape[1]}"
         )
 
     time = values[:, 0]
+    x_bubble = values[:, 1]
+    z_bubble = values[:, 3]
     velocity = values[:, 5]
-    keep = np.isfinite(time) & np.isfinite(velocity)
+    volume = values[:, 7]
+    area = values[:, 9]
+    initial_volume = volume[0]
+    radial_location = np.hypot(x_bubble, z_bubble)
+    keep = (np.isfinite(time) & np.isfinite(radial_location)
+            & np.isfinite(velocity)
+            & np.isfinite(volume) & np.isfinite(area))
     if t_min is not None:
         keep &= time >= t_min
     if t_max is not None:
         keep &= time <= t_max
     if not np.any(keep):
         raise RuntimeError("No samples remain after applying the time limits")
-    return time[keep], velocity[keep]
+    return (time[keep], velocity[keep], volume[keep], area[keep],
+            radial_location[keep], initial_volume)
 
 
 def main():
     args = arguments()
-    time, velocity = read_velocity(args.input, args.t_min, args.t_max)
+    time, velocity, volume, area, radial_location, initial_volume = read_history(
+        args.input, args.t_min, args.t_max
+    )
+    relative_volume_error = np.abs(volume - initial_volume) / initial_volume
 
     experimental = np.full_like(time, EXPERIMENT_VELOCITY_ND)
     lower = np.full_like(
@@ -145,16 +181,61 @@ def main():
         r"$u_b/U$",
         [time, time],
         [velocity, experimental],
-        ["nekRS-LS", "Experiment"],
+        ["", "Experiment"],
         linestyles=["-", "--"],
         markers=["", ""],
         colors=[COLORS[0], COLORS[1]],
         uncertainty=(time, lower, upper, COLORS[1]),
         xlim=[time[0], time[-1]],
     )
+    plotnow(
+        args.area_output,
+        r"$t^* = tU/D$",
+        r"$A/D^2$",
+        [time],
+        [area],
+        [""],
+        linestyles=["-"],
+        markers=[""],
+        colors=[COLORS[0]],
+        xlim=[time[0], time[-1]],
+    )
+    plotnow(
+        args.volume_output,
+        r"$t^* = tU/D$",
+        r"$|V-V_0|/V_0$",
+        [time],
+        [relative_volume_error],
+        ["nekRS-LS"],
+        linestyles=["-"],
+        markers=[""],
+        colors=[COLORS[0]],
+        xlim=[time[0], time[-1]],
+    )
+    plotnow(
+        args.radial_output,
+        r"$t^* = tU/D$",
+        r"$r_b/D$",
+        [time, time],
+        [radial_location, np.full_like(time, PIPE_RADIUS_ND)],
+        ["nekRS-LS", "Pipe radius"],
+        linestyles=["-", "--"],
+        markers=["", ""],
+        colors=[COLORS[0], COLORS[1]],
+        ylim=[0.0, 1.05 * PIPE_RADIUS_ND],
+        xlim=[time[0], time[-1]],
+    )
 
     print(f"wrote: {args.output}.pdf")
     print(f"wrote: {args.output}.png")
+    print(f"wrote: {args.area_output}.pdf")
+    print(f"wrote: {args.area_output}.png")
+    print(f"wrote: {args.volume_output}.pdf")
+    print(f"wrote: {args.volume_output}.png")
+    print(f"wrote: {args.radial_output}.pdf")
+    print(f"wrote: {args.radial_output}.png")
+    print(f"initial volume: {initial_volume:.8e}")
+    print(f"final relative volume error: {relative_volume_error[-1]:.6%}")
     print(
         "experiment nondimensional velocity: "
         f"{EXPERIMENT_VELOCITY_ND:.6f} +/- {EXPERIMENT_STD_ND:.6f}"

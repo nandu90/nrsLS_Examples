@@ -16,6 +16,9 @@
 
 static dfloat Re, We, Fr, velocityScale;
 static dfloat rhoRatio, muRatio;
+static dfloat pipeRadius;
+static dfloat wallRepulsionActivationDistance;
+static dfloat wallRepulsionRegularizationDistance;
 static FILE *bubbleFile = nullptr;
 
 
@@ -128,6 +131,26 @@ void preFluid(double time, int tstep)
                     o_rho,
                     o_forceAcc);
 
+  const dfloat pressureCoefficient = 0.25;
+  const dfloat maxPressureShape = 16.0; // caps Pi at 4 sigma/D
+  auto o_delta = lvlSet::getDeltaFunction();
+
+  // Inverse-cubic short-range repulsion following Zhang et al. (2022):
+  // https://doi.org/10.1103/PhysRevE.106.045110
+  bubbleWallRepulsionAcc(mesh->Nlocal,
+                         nrs->fluid->fieldOffset,
+                         pipeRadius,
+                         wallRepulsionActivationDistance,
+                         wallRepulsionRegularizationDistance,
+                         pressureCoefficient,
+                         maxPressureShape,
+                         We,
+                         mesh->o_x,
+                         mesh->o_z,
+                         o_rho,
+                         o_delta,
+                         o_forceAcc);
+
   platform->linAlg->axmyVector(mesh->Nlocal,
                                nrs->fluid->fieldOffset,
                                0,
@@ -181,7 +204,20 @@ void UDF_Setup()
   platform->linAlg->scale(mesh->Nlocal, 1.0/bubbleDiameter, mesh->o_y);
   platform->linAlg->scale(mesh->Nlocal, 1.0/bubbleDiameter, mesh->o_z);
 
+  // Determine the nondimensional pipe radius directly from the cylindrical
+  // mesh rather than duplicating the dimensional pipe diameter here.
+  auto o_radialDistance =
+      platform->deviceMemoryPool.reserve<dfloat>(mesh->Nlocal);
+  radialDistance(mesh->Nlocal, mesh->o_x, mesh->o_z, o_radialDistance);
+  pipeRadius = platform->linAlg->max(mesh->Nlocal,
+                                     o_radialDistance,
+                                     platform->comm.mpiComm());
+
   lvlSet::setup(rhoRatio, muRatio);
+
+  const dfloat interfaceWidth = lvlSet::getInterfaceWidth();
+  wallRepulsionActivationDistance = 2.0 * interfaceWidth;
+  wallRepulsionRegularizationDistance = 0.25 * interfaceWidth;
 
   const bool restarting = !platform->options.getArgs("RESTART FILE NAME").empty();
 
@@ -205,6 +241,11 @@ void UDF_ExecuteStep(double time, int tstep)
     printf("Reference Velocity (m/s): %.8e\n", velocityScale);
     printf("Density Ratio: %.8e\n", rhoRatio);
     printf("Viscosity Ratio: %.8e\n", muRatio);
+    printf("Pipe Radius: %.8e\n", pipeRadius);
+    printf("Wall Repulsion Activation Distance: %.8e\n",
+           wallRepulsionActivationDistance);
+    printf("Wall Repulsion Regularization Distance: %.8e\n",
+           wallRepulsionRegularizationDistance);
   }
   lvlSet::solve(time);
 
