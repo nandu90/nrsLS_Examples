@@ -61,7 +61,7 @@ void removeDistantInterfaces()
 {
   auto mesh = nrs->scalar->meshV;
   const dfloat halfWindow = 3.0; // 3 bubble diameters on either side
-  const dfloat minimumCls = 0.9;
+  const dfloat minimumCls = 0.99;
   const dfloat bubbleY = periodicBubbleY();
 
   clampDistantCls(mesh->Nlocal,
@@ -183,8 +183,8 @@ void preFluid(double time, int tstep)
                     o_rho,
                     o_forceAcc);
 
-  const dfloat pressureCoefficient = 0.25;
-  const dfloat maxPressureShape = 16.0; // caps Pi at 4 sigma/D
+  const dfloat pressureCoefficient = 0.5;
+  const dfloat maxPressureShape = 16.0; // caps Pi at 8 sigma/D
   auto o_delta = lvlSet::getDeltaFunction();
 
   // Inverse-cubic short-range repulsion following Zhang et al. (2022):
@@ -276,7 +276,7 @@ void UDF_Setup()
   lvlSet::setup(rhoRatio, muRatio);
 
   const dfloat interfaceWidth = lvlSet::getInterfaceWidth();
-  wallRepulsionActivationDistance = 2.0 * interfaceWidth;
+  wallRepulsionActivationDistance = 4.0 * interfaceWidth;
   wallRepulsionRegularizationDistance = 0.25 * interfaceWidth;
 
   const bool restarting = !platform->options.getArgs("RESTART FILE NAME").empty();
