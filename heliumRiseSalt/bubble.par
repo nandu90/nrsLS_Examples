@@ -4,7 +4,7 @@ userSections = tlsr, clsr, lvlset
 startFrom = bubble.fld
 polynomialOrder = 5
 stopAt = endTime
-endTime = 10
+endTime = 20
 #stopAt = numSteps
 #numSteps = 1000
 dt = initial=1.0e-6+targetCFL=0.2+max=1.0e-4
@@ -28,7 +28,7 @@ residualTol = 1e-8
 residualTol = 1e-8
 
 [SCALAR CLS]
-boundaryTypeMap = zeroNeumann
+boundaryTypeMap = udfDirichlet
 transportCoeff = 1.0
 diffusionCoeff = 1e-10
 residualTol = 1e-8
@@ -43,7 +43,7 @@ regularization = svv
 
 [TLSR]
 solveFrequency = 1e-2
-#regularization = svv+scalingCoeff=2.0+filterPower=6.0
+# regularization = svv+scalingCoeff=2.0+filterPower=7.0
 residualTol = 1e-8
 
 [CLSR]

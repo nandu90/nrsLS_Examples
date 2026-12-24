@@ -17,61 +17,9 @@
 static dfloat Re, We, Fr, velocityScale;
 static dfloat rhoRatio, muRatio;
 static dfloat pipeRadius;
-static dfloat axialMin, axialLength;
 static dfloat wallRepulsionActivationDistance;
 static dfloat wallRepulsionRegularizationDistance;
 static FILE *bubbleFile = nullptr;
-
-dfloat periodicBubbleY()
-{
-  auto mesh = nrs->scalar->meshV;
-  auto o_cls = nrs->scalar->o_solution("cls");
-  auto o_cosMoment =
-      platform->deviceMemoryPool.reserve<dfloat>(mesh->Nlocal);
-  auto o_sinMoment =
-      platform->deviceMemoryPool.reserve<dfloat>(mesh->Nlocal);
-
-  bubblePeriodicAxialMoments(mesh->Nlocal,
-                             axialMin,
-                             axialLength,
-                             mesh->o_y,
-                             o_cls,
-                             o_cosMoment,
-                             o_sinMoment);
-
-  const dfloat cosMoment =
-      platform->linAlg->innerProd(mesh->Nlocal,
-                                  mesh->o_LMM,
-                                  o_cosMoment,
-                                  platform->comm.mpiComm());
-  const dfloat sinMoment =
-      platform->linAlg->innerProd(mesh->Nlocal,
-                                  mesh->o_LMM,
-                                  o_sinMoment,
-                                  platform->comm.mpiComm());
-
-  dfloat angle = std::atan2(sinMoment, cosMoment);
-  if (angle < 0.0) {
-    angle += 2.0 * std::acos(-1.0);
-  }
-  return axialMin + axialLength * angle / (2.0 * std::acos(-1.0));
-}
-
-void removeDistantInterfaces()
-{
-  auto mesh = nrs->scalar->meshV;
-  const dfloat halfWindow = 3.0; // 3 bubble diameters on either side
-  const dfloat minimumCls = 0.99;
-  const dfloat bubbleY = periodicBubbleY();
-
-  clampDistantCls(mesh->Nlocal,
-                  bubbleY,
-                  axialLength,
-                  halfWindow,
-                  minimumCls,
-                  mesh->o_y,
-                  nrs->scalar->o_solution("cls"));
-}
 
 
 void openBubbleFile(const bool restarting)
@@ -256,14 +204,6 @@ void UDF_Setup()
   platform->linAlg->scale(mesh->Nlocal, 1.0/bubbleDiameter, mesh->o_y);
   platform->linAlg->scale(mesh->Nlocal, 1.0/bubbleDiameter, mesh->o_z);
 
-  axialMin = platform->linAlg->min(mesh->Nlocal,
-                                   mesh->o_y,
-                                   platform->comm.mpiComm());
-  const dfloat axialMax = platform->linAlg->max(mesh->Nlocal,
-                                                mesh->o_y,
-                                                platform->comm.mpiComm());
-  axialLength = axialMax - axialMin;
-
   // Determine the nondimensional pipe radius directly from the cylindrical
   // mesh rather than duplicating the dimensional pipe diameter here.
   auto o_radialDistance =
@@ -302,15 +242,12 @@ void UDF_ExecuteStep(double time, int tstep)
     printf("Density Ratio: %.8e\n", rhoRatio);
     printf("Viscosity Ratio: %.8e\n", muRatio);
     printf("Pipe Radius: %.8e\n", pipeRadius);
-    printf("Axial Periodic Length: %.8e\n", axialLength);
     printf("Wall Repulsion Activation Distance: %.8e\n",
            wallRepulsionActivationDistance);
     printf("Wall Repulsion Regularization Distance: %.8e\n",
            wallRepulsionRegularizationDistance);
   }
   lvlSet::solve(time);
-
-  removeDistantInterfaces();
 
   writeBubbleDiagnostics(time);
 

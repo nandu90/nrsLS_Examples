@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plot bubble velocity, radial location, area, and volume error from bubble.dat.
+"""Plot all bubble and interface diagnostics recorded in bubble.dat.
 
 The experimental reference is the measured terminal velocity reported by
 Chavez et al. (2021): 228.69 +/- 42.10 mm/s.  Both values are normalized by
@@ -34,7 +34,7 @@ EXPERIMENT_STD_ND = EXPERIMENT_STD / VELOCITY_SCALE
 
 def plotnow(fname, xlabel, ylabel, x, y, labels,
             linestyles=None, markers=None, colors=None,
-            uncertainty=None, ylim=None, xlim=None):
+            uncertainty=None, ylim=None, xlim=None, yscale=None):
     """Project plotting convention with an optional uncertainty band."""
     default_cycler = (
         cycler(color=COLORS)
@@ -49,6 +49,9 @@ def plotnow(fname, xlabel, ylabel, x, y, labels,
     ax.set_xlabel(xlabel, fontsize=15)
     ax.set_ylabel(ylabel, fontsize=15)
     ax.tick_params(axis="both", labelsize=12)
+
+    if yscale:
+        ax.set_yscale(yscale)
 
     if ylim:
         ax.set_ylim(ylim[0], ylim[1])
@@ -133,38 +136,47 @@ def arguments():
 
 def read_history(filename, t_min=None, t_max=None):
     values = np.loadtxt(filename, comments="#", ndmin=2)
-    if values.shape[1] < 10:
+    if values.shape[1] < 16:
         raise RuntimeError(
-            f"Expected at least 10 columns in {filename}, got {values.shape[1]}"
+            f"Expected at least 16 columns in {filename}, got {values.shape[1]}"
         )
 
     time = values[:, 0]
-    x_bubble = values[:, 1]
-    z_bubble = values[:, 3]
-    velocity = values[:, 5]
-    volume = values[:, 7]
-    area = values[:, 9]
-    initial_volume = volume[0]
-    radial_location = np.hypot(x_bubble, z_bubble)
-    keep = (np.isfinite(time) & np.isfinite(radial_location)
-            & np.isfinite(velocity)
-            & np.isfinite(volume) & np.isfinite(area))
+    initial_volume = values[0, 7]
+    keep = np.all(np.isfinite(values[:, :16]), axis=1)
     if t_min is not None:
         keep &= time >= t_min
     if t_max is not None:
         keep &= time <= t_max
     if not np.any(keep):
         raise RuntimeError("No samples remain after applying the time limits")
-    return (time[keep], velocity[keep], volume[keep], area[keep],
-            radial_location[keep], initial_volume)
+    return values[keep, :16], initial_volume
 
 
 def main():
     args = arguments()
-    time, velocity, volume, area, radial_location, initial_volume = read_history(
+    history, initial_volume = read_history(
         args.input, args.t_min, args.t_max
     )
+    time = history[:, 0]
+    position = history[:, 1:4]
+    bubble_velocity = history[:, 4:7]
+    volume = history[:, 7]
+    area = history[:, 9]
+    sphericity = history[:, 10]
+    interface_thickness = history[:, 11]
+    pressure_jump = history[:, 12]
+    interface_velocity = history[:, 13:16]
+    velocity = bubble_velocity[:, 1]
+    radial_location = np.hypot(position[:, 0], position[:, 2])
     relative_volume_error = np.abs(volume - initial_volume) / initial_volume
+    positive_volume_error = np.where(
+        relative_volume_error > 0.0, relative_volume_error, np.nan
+    )
+    initial_interface_thickness = interface_thickness[0]
+    relative_interface_thickness = (
+        interface_thickness / initial_interface_thickness
+    )
 
     experimental = np.full_like(time, EXPERIMENT_VELOCITY_ND)
     lower = np.full_like(
@@ -205,11 +217,66 @@ def main():
         r"$t^* = tU/D$",
         r"$|V-V_0|/V_0$",
         [time],
-        [relative_volume_error],
+        [positive_volume_error],
         ["nekRS-LS"],
         linestyles=["-"],
         markers=[""],
         colors=[COLORS[0]],
+        xlim=[time[0], time[-1]],
+        yscale="log",
+    )
+
+    output_dir = args.output.parent
+    common_x = [time, time, time]
+    component_labels = [r"$x$", r"$y$", r"$z$"]
+    component_styles = ["-", "--", "-."]
+    component_colors = COLORS[:3]
+
+    plotnow(
+        output_dir / "bubblePosition",
+        r"$t^* = tU/D$", r"$x_{b,i}/D$",
+        common_x, [position[:, 0], position[:, 1], position[:, 2]],
+        component_labels, component_styles, ["", "", ""], component_colors,
+        xlim=[time[0], time[-1]],
+    )
+    plotnow(
+        output_dir / "bubbleVelocityComponents",
+        r"$t^* = tU/D$", r"$u_{b,i}/U$",
+        common_x,
+        [bubble_velocity[:, 0], bubble_velocity[:, 1], bubble_velocity[:, 2]],
+        component_labels, component_styles, ["", "", ""], component_colors,
+        xlim=[time[0], time[-1]],
+    )
+    plotnow(
+        output_dir / "bubbleVolume",
+        r"$t^* = tU/D$", r"$V/D^3$",
+        [time, time], [volume, np.full_like(time, np.pi / 6.0)],
+        ["nekRS-LS", r"Exact $\pi/6$"], ["-", "--"], ["", ""],
+        [COLORS[0], COLORS[1]], xlim=[time[0], time[-1]],
+    )
+    plotnow(
+        output_dir / "bubbleSphericity",
+        r"$t^* = tU/D$", r"$\Psi$",
+        [time], [sphericity], ["nekRS-LS"], xlim=[time[0], time[-1]],
+    )
+    plotnow(
+        output_dir / "bubbleInterfaceThickness",
+        r"$t^* = tU/D$", r"$\ell_{\mathrm{int}}/\ell_0$",
+        [time], [relative_interface_thickness], ["nekRS-LS"],
+        xlim=[time[0], time[-1]],
+    )
+    plotnow(
+        output_dir / "bubblePressureJump",
+        r"$t^* = tU/D$", r"$\Delta p/(\rho_l U^2)$",
+        [time], [pressure_jump], ["nekRS-LS"], xlim=[time[0], time[-1]],
+    )
+    plotnow(
+        output_dir / "bubbleInterfaceVelocity",
+        r"$t^* = tU/D$", r"$u_{\Gamma,i}/U$",
+        common_x,
+        [interface_velocity[:, 0], interface_velocity[:, 1],
+         interface_velocity[:, 2]],
+        component_labels, component_styles, ["", "", ""], component_colors,
         xlim=[time[0], time[-1]],
     )
     plotnow(
@@ -234,6 +301,13 @@ def main():
     print(f"wrote: {args.volume_output}.png")
     print(f"wrote: {args.radial_output}.pdf")
     print(f"wrote: {args.radial_output}.png")
+    for basename in (
+        "bubblePosition", "bubbleVelocityComponents", "bubbleVolume",
+        "bubbleSphericity", "bubbleInterfaceThickness", "bubblePressureJump",
+        "bubbleInterfaceVelocity",
+    ):
+        print(f"wrote: {output_dir / basename}.pdf")
+        print(f"wrote: {output_dir / basename}.png")
     print(f"initial volume: {initial_volume:.8e}")
     print(f"final relative volume error: {relative_volume_error[-1]:.6%}")
     print(
