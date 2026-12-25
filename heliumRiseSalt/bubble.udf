@@ -133,7 +133,13 @@ void preFluid(double time, int tstep)
 
   const dfloat pressureCoefficient = 0.5;
   const dfloat maxPressureShape = 16.0; // caps Pi at 8 sigma/D
+  // Match the effective default used by clearFarFieldCurv: the configured
+  // far-field tolerance (0.05) is reduced there by a factor of ten.
+  const dfloat deltaTolerance = 5.0e-3;
   auto o_delta = lvlSet::getDeltaFunction();
+  const dfloat deltaMax = platform->linAlg->max(mesh->Nlocal,
+                                                o_delta,
+                                                platform->comm.mpiComm());
 
   // Inverse-cubic short-range repulsion following Zhang et al. (2022):
   // https://doi.org/10.1103/PhysRevE.106.045110
@@ -145,6 +151,8 @@ void preFluid(double time, int tstep)
                          pressureCoefficient,
                          maxPressureShape,
                          We,
+                         deltaMax,
+                         deltaTolerance,
                          mesh->o_x,
                          mesh->o_z,
                          o_rho,

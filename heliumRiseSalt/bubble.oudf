@@ -50,6 +50,8 @@
                                     const dfloat pressureCoefficient,
                                     const dfloat maxPressureShape,
                                     const dfloat We,
+                                    const dfloat deltaMax,
+                                    const dfloat deltaTolerance,
                                     @ restrict const dfloat *X,
                                     @ restrict const dfloat *Z,
                                     @ restrict const dfloat *RHO,
@@ -61,8 +63,12 @@
     const dfloat z = Z[n];
     const dfloat radialPosition = sqrt(x * x + z * z);
     const dfloat wallDistance = pipeRadius - radialPosition;
+    const dfloat normalizedDelta =
+        deltaMax > 0.0 ? DELTA[n] / deltaMax : 0.0;
 
-    if (radialPosition > 1.0e-12 && wallDistance < activationDistance) {
+    if (radialPosition > 1.0e-12 &&
+        wallDistance < activationDistance &&
+        normalizedDelta >= deltaTolerance) {
       // Smooth, compact cutoff: S(0)=1, S(1)=0, with zero slope at
       // both endpoints. Clamp h at the wall in case of roundoff/overlap.
       const dfloat h = fmax(0.0, wallDistance);
