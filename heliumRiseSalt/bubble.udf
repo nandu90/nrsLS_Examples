@@ -133,13 +133,22 @@ void preFluid(double time, int tstep)
 
   const dfloat pressureCoefficient = 0.5;
   const dfloat maxPressureShape = 16.0; // caps Pi at 8 sigma/D
-  // Match the effective default used by clearFarFieldCurv: the configured
-  // far-field tolerance (0.05) is reduced there by a factor of ten.
-  const dfloat deltaTolerance = 5.0e-3;
+  // Use the same phase-dependent tolerances as surface tension's
+  // clearFarFieldCurv path. That path reduces both configured values by 0.1.
+  dfloat farFieldDeltaTolerance = 0.05;
+  dfloat enclosedDeltaTolerance = 0.05;
+  platform->options.getArgs("LVLSET FARFIELD FIX TOL",
+                            farFieldDeltaTolerance);
+  platform->options.getArgs("LVLSET ENCLOSEDFIELD FIX TOL",
+                            enclosedDeltaTolerance);
+  farFieldDeltaTolerance *= 0.1;
+  enclosedDeltaTolerance *= 0.1;
+  const dfloat clsFarFieldTolerance = 1.0e-2;
   auto o_delta = lvlSet::getDeltaFunction();
   const dfloat deltaMax = platform->linAlg->max(mesh->Nlocal,
                                                 o_delta,
                                                 platform->comm.mpiComm());
+  auto o_cls = nrs->scalar->o_solution("cls");
 
   // Inverse-cubic short-range repulsion following Zhang et al. (2022):
   // https://doi.org/10.1103/PhysRevE.106.045110
@@ -152,10 +161,13 @@ void preFluid(double time, int tstep)
                          maxPressureShape,
                          We,
                          deltaMax,
-                         deltaTolerance,
+                         enclosedDeltaTolerance,
+                         farFieldDeltaTolerance,
+                         clsFarFieldTolerance,
                          mesh->o_x,
                          mesh->o_z,
                          o_rho,
+                         o_cls,
                          o_delta,
                          o_forceAcc);
 
@@ -225,7 +237,7 @@ void UDF_Setup()
 
   const dfloat interfaceWidth = lvlSet::getInterfaceWidth();
   wallRepulsionActivationDistance = 4.0 * interfaceWidth;
-  wallRepulsionRegularizationDistance = 0.25 * interfaceWidth;
+  wallRepulsionRegularizationDistance = 1.5 * interfaceWidth;
 
   const bool restarting = !platform->options.getArgs("RESTART FILE NAME").empty();
 

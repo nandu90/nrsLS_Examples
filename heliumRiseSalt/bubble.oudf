@@ -51,10 +51,13 @@
                                     const dfloat maxPressureShape,
                                     const dfloat We,
                                     const dfloat deltaMax,
-                                    const dfloat deltaTolerance,
+                                    const dfloat enclosedDeltaTolerance,
+                                    const dfloat farFieldDeltaTolerance,
+                                    const dfloat clsFarFieldTolerance,
                                     @ restrict const dfloat *X,
                                     @ restrict const dfloat *Z,
                                     @ restrict const dfloat *RHO,
+                                    @ restrict const dfloat *CLS,
                                     @ restrict const dfloat *DELTA,
                                     @ restrict dfloat *ACC)
 {
@@ -63,12 +66,29 @@
     const dfloat z = Z[n];
     const dfloat radialPosition = sqrt(x * x + z * z);
     const dfloat wallDistance = pipeRadius - radialPosition;
+    const dfloat cls = CLS[n];
     const dfloat normalizedDelta =
         deltaMax > 0.0 ? DELTA[n] / deltaMax : 0.0;
 
+    // Mirror the level-set far-field treatment for this case: CLS=0 is the
+    // enclosed bubble and CLS=1 is the continuous liquid. CLS selects the
+    // phase-specific delta tolerance, while the additional symmetric CLS
+    // threshold explicitly removes points already in either pure-phase field.
+    int clearRepulsion = 0;
+    if (cls < 0.5 && normalizedDelta < enclosedDeltaTolerance) {
+      clearRepulsion = 1;
+    }
+    if (cls > 0.5 && normalizedDelta < farFieldDeltaTolerance) {
+      clearRepulsion = 1;
+    }
+    if (cls <= clsFarFieldTolerance ||
+        cls >= 1.0 - clsFarFieldTolerance) {
+      clearRepulsion = 1;
+    }
+
     if (radialPosition > 1.0e-12 &&
         wallDistance < activationDistance &&
-        normalizedDelta >= deltaTolerance) {
+        !clearRepulsion) {
       // Smooth, compact cutoff: S(0)=1, S(1)=0, with zero slope at
       // both endpoints. Clamp h at the wall in case of roundoff/overlap.
       const dfloat h = fmax(0.0, wallDistance);
