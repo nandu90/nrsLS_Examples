@@ -225,7 +225,7 @@ void UDF_Setup()
 
   const dfloat interfaceWidth = lvlSet::getInterfaceWidth();
   wallRepulsionActivationDistance = 4.0 * interfaceWidth;
-  wallRepulsionRegularizationDistance = 0.25 * interfaceWidth;
+  wallRepulsionRegularizationDistance = 1.0 * interfaceWidth;
 
   const bool restarting = !platform->options.getArgs("RESTART FILE NAME").empty();
 
