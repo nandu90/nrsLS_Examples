@@ -9,6 +9,7 @@
 
 #include "lvlSetDiagnostics.inc"
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -18,7 +19,9 @@ static dfloat Re, We, Fr, velocityScale;
 static dfloat rhoRatio, muRatio;
 static dfloat pipeRadius;
 static dfloat wallRepulsionActivationDistance;
-static dfloat wallRepulsionRegularizationDistance;
+static dfloat wallRepulsionRampDistance;
+static dfloat wallControllerIntegral = 0.0;
+static dfloat wallControllerPreviousTime = -1.0;
 static FILE *bubbleFile = nullptr;
 
 
@@ -131,45 +134,75 @@ void preFluid(double time, int tstep)
                     o_rho,
                     o_forceAcc);
 
-  const dfloat pressureCoefficient = 0.5;
-  const dfloat maxPressureShape = 16.0; // caps Pi at 8 sigma/D
-  // Use the same phase-dependent tolerances as surface tension's
-  // clearFarFieldCurv path. That path reduces both configured values by 0.1.
-  dfloat farFieldDeltaTolerance = 0.05;
-  dfloat enclosedDeltaTolerance = 0.05;
-  platform->options.getArgs("LVLSET FARFIELD FIX TOL",
-                            farFieldDeltaTolerance);
-  platform->options.getArgs("LVLSET ENCLOSEDFIELD FIX TOL",
-                            enclosedDeltaTolerance);
-  farFieldDeltaTolerance *= 0.1;
-  enclosedDeltaTolerance *= 0.1;
-  const dfloat clsFarFieldTolerance = 1.0e-2;
-  auto o_delta = lvlSet::getDeltaFunction();
-  const dfloat deltaMax = platform->linAlg->max(mesh->Nlocal,
-                                                o_delta,
-                                                platform->comm.mpiComm());
-  auto o_cls = nrs->scalar->o_solution("cls");
+  // Bubble-level radial wall controller.  The controller is activated from
+  // the gas-weighted mean bubble position rather than from local wall nodes.
+  // Its acceleration is spread through the gas with (1-CLS), avoiding the
+  // delta-function feedback that amplified small far-field CLS errors.
+  const dfloat proportionalGain = 20.0;
+  const dfloat integralGain = 1.0;
+  const dfloat derivativeGain = 5.0;
+  const dfloat maximumAcceleration = 20.0;
+  const dfloat maximumIntegral = 2.0;
 
-  // Inverse-cubic short-range repulsion following Zhang et al. (2022):
-  // https://doi.org/10.1103/PhysRevE.106.045110
-  bubbleWallRepulsionAcc(mesh->Nlocal,
-                         nrs->fluid->fieldOffset,
-                         pipeRadius,
-                         wallRepulsionActivationDistance,
-                         wallRepulsionRegularizationDistance,
-                         pressureCoefficient,
-                         maxPressureShape,
-                         We,
-                         deltaMax,
-                         enclosedDeltaTolerance,
-                         farFieldDeltaTolerance,
-                         clsFarFieldTolerance,
-                         mesh->o_x,
-                         mesh->o_z,
-                         o_rho,
-                         o_cls,
-                         o_delta,
-                         o_forceAcc);
+  const auto centroid = lsDiagnostic::dispersedPhaseCentroid();
+  const auto bubbleVelocity = lsDiagnostic::dispersedPhaseAvgVelocity();
+  const dfloat equivalentRadius = 0.5 * lsDiagnostic::equivalentDiameter();
+  const dfloat radialPosition =
+      std::sqrt(centroid[0] * centroid[0] + centroid[2] * centroid[2]);
+
+  dfloat inwardX = 0.0;
+  dfloat inwardZ = 0.0;
+  dfloat controllerAcceleration = 0.0;
+  if (radialPosition > 1.0e-12) {
+    inwardX = -centroid[0] / radialPosition;
+    inwardZ = -centroid[2] / radialPosition;
+
+    const dfloat activationRadius =
+        pipeRadius - equivalentRadius - wallRepulsionActivationDistance;
+    const dfloat radialError =
+        std::max<dfloat>(0.0, radialPosition - activationRadius);
+    const dfloat rampCoordinate = std::max<dfloat>(
+        0.0,
+        std::min<dfloat>(1.0, radialError / wallRepulsionRampDistance));
+    const dfloat smoothActivation =
+        rampCoordinate * rampCoordinate * (3.0 - 2.0 * rampCoordinate);
+    const dfloat outwardVelocity = std::max<dfloat>(
+        0.0,
+        (centroid[0] * bubbleVelocity[0] +
+         centroid[2] * bubbleVelocity[2]) / radialPosition);
+
+    dfloat dt = 0.0;
+    if (wallControllerPreviousTime >= 0.0 &&
+        time > wallControllerPreviousTime) {
+      dt = time - wallControllerPreviousTime;
+    }
+    if (radialError > 0.0) {
+      wallControllerIntegral = std::min<dfloat>(
+          maximumIntegral,
+          wallControllerIntegral + radialError * dt);
+    }
+    else {
+      // Do not retain an inward force after the bubble leaves the active zone.
+      wallControllerIntegral = 0.0;
+    }
+    wallControllerPreviousTime = time;
+
+    const dfloat pidAcceleration =
+        proportionalGain * radialError +
+        integralGain * wallControllerIntegral +
+        derivativeGain * outwardVelocity;
+    controllerAcceleration = std::min<dfloat>(
+        maximumAcceleration,
+        smoothActivation * pidAcceleration);
+  }
+  auto o_cls = nrs->scalar->o_solution("cls");
+  bubbleWallControllerAcc(mesh->Nlocal,
+                          nrs->fluid->fieldOffset,
+                          inwardX,
+                          inwardZ,
+                          controllerAcceleration,
+                          o_cls,
+                          o_forceAcc);
 
   platform->linAlg->axmyVector(mesh->Nlocal,
                                nrs->fluid->fieldOffset,
@@ -235,9 +268,9 @@ void UDF_Setup()
 
   lvlSet::setup(rhoRatio, muRatio);
 
-  const dfloat interfaceWidth = lvlSet::getInterfaceWidth();
-  wallRepulsionActivationDistance = 4.0 * interfaceWidth;
-  wallRepulsionRegularizationDistance = 1.5 * interfaceWidth;
+  // Distances are nondimensionalized by the bubble diameter D.
+  wallRepulsionActivationDistance = 0.5;
+  wallRepulsionRampDistance = 0.1;
 
   const bool restarting = !platform->options.getArgs("RESTART FILE NAME").empty();
 
@@ -264,8 +297,8 @@ void UDF_ExecuteStep(double time, int tstep)
     printf("Pipe Radius: %.8e\n", pipeRadius);
     printf("Wall Repulsion Activation Distance: %.8e\n",
            wallRepulsionActivationDistance);
-    printf("Wall Repulsion Regularization Distance: %.8e\n",
-           wallRepulsionRegularizationDistance);
+    printf("Wall Controller Ramp Distance: %.8e\n",
+           wallRepulsionRampDistance);
   }
   lvlSet::solve(time);
 
