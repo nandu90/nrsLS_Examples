@@ -166,10 +166,12 @@ void preFluid(double time, int tstep)
         std::min<dfloat>(1.0, radialError / wallRepulsionRampDistance));
     const dfloat smoothActivation =
         rampCoordinate * rampCoordinate * (3.0 - 2.0 * rampCoordinate);
-    const dfloat outwardVelocity = std::max<dfloat>(
-        0.0,
+    // Signed radial velocity: positive while approaching the wall and
+    // negative while returning toward the pipe axis.  The signed derivative
+    // term reduces (and may switch off) repulsion for an inward-moving bubble.
+    const dfloat radialVelocity =
         (centroid[0] * bubbleVelocity[0] +
-         centroid[2] * bubbleVelocity[2]) / radialPosition);
+         centroid[2] * bubbleVelocity[2]) / radialPosition;
 
     dfloat dt = 0.0;
     if (wallControllerPreviousTime >= 0.0 &&
@@ -190,10 +192,11 @@ void preFluid(double time, int tstep)
     const dfloat pidAcceleration =
         proportionalGain * radialError +
         integralGain * wallControllerIntegral +
-        derivativeGain * outwardVelocity;
-    controllerAcceleration = std::min<dfloat>(
-        maximumAcceleration,
-        smoothActivation * pidAcceleration);
+        derivativeGain * radialVelocity;
+    controllerAcceleration = std::max<dfloat>(
+        0.0,
+        std::min<dfloat>(maximumAcceleration,
+                         smoothActivation * pidAcceleration));
   }
   auto o_cls = nrs->scalar->o_solution("cls");
   bubbleWallControllerAcc(mesh->Nlocal,
