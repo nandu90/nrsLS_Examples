@@ -22,6 +22,9 @@ static dfloat wallRepulsionActivationDistance;
 static dfloat wallRepulsionRampDistance;
 static dfloat wallControllerIntegral = 0.0;
 static dfloat wallControllerPreviousTime = -1.0;
+static dfloat wallControllerAcceleration = 0.0;
+static dfloat wallControllerRadialError = 0.0;
+static dfloat wallControllerRadialVelocity = 0.0;
 static FILE *bubbleFile = nullptr;
 
 
@@ -30,7 +33,9 @@ void openBubbleFile(const bool restarting)
   static const char *header =
       "# t xBubble yBubble zBubble uxBubble uyBubble uzBubble "
       "volume relativeVolumeError area sphericity interfaceThickness "
-      "pressureJump uxInterface uyInterface uzInterface\n";
+      "pressureJump uxInterface uyInterface uzInterface "
+      "wallControllerAcceleration wallControllerRadialError "
+      "wallControllerRadialVelocity\n";
 
   if (platform->comm.mpiRank() != 0) {
     return;
@@ -101,13 +106,15 @@ void writeBubbleDiagnostics(const double time)
   if (platform->comm.mpiRank() == 0) {
     fprintf(bubbleFile,
             "%.16e %.16e %.16e %.16e %.16e %.16e %.16e %.16e %.16e "
-            "%.16e %.16e %.16e %.16e %.16e %.16e %.16e\n",
+            "%.16e %.16e %.16e %.16e %.16e %.16e %.16e %.16e %.16e\n",
             time,
             centroid[0], centroid[1], centroid[2],
             velocity[0], velocity[1], velocity[2],
             volume, relativeVolumeError,
             area, sphericity, interfaceThickness, pressureJump,
-            interfaceVelocity[0], interfaceVelocity[1], interfaceVelocity[2]);
+            interfaceVelocity[0], interfaceVelocity[1], interfaceVelocity[2],
+            wallControllerAcceleration, wallControllerRadialError,
+            wallControllerRadialVelocity);
     fflush(bubbleFile);
   }
 }
@@ -153,6 +160,8 @@ void preFluid(double time, int tstep)
   dfloat inwardX = 0.0;
   dfloat inwardZ = 0.0;
   dfloat controllerAcceleration = 0.0;
+  dfloat controllerRadialError = 0.0;
+  dfloat controllerRadialVelocity = 0.0;
   if (radialPosition > 1.0e-12) {
     inwardX = -centroid[0] / radialPosition;
     inwardZ = -centroid[2] / radialPosition;
@@ -161,6 +170,7 @@ void preFluid(double time, int tstep)
         pipeRadius - equivalentRadius - wallRepulsionActivationDistance;
     const dfloat radialError =
         std::max<dfloat>(0.0, radialPosition - activationRadius);
+    controllerRadialError = radialError;
     const dfloat rampCoordinate = std::max<dfloat>(
         0.0,
         std::min<dfloat>(1.0, radialError / wallRepulsionRampDistance));
@@ -172,6 +182,7 @@ void preFluid(double time, int tstep)
     const dfloat radialVelocity =
         (centroid[0] * bubbleVelocity[0] +
          centroid[2] * bubbleVelocity[2]) / radialPosition;
+    controllerRadialVelocity = radialVelocity;
 
     dfloat dt = 0.0;
     if (wallControllerPreviousTime >= 0.0 &&
@@ -206,6 +217,9 @@ void preFluid(double time, int tstep)
                           controllerAcceleration,
                           o_cls,
                           o_forceAcc);
+  wallControllerAcceleration = controllerAcceleration;
+  wallControllerRadialError = controllerRadialError;
+  wallControllerRadialVelocity = controllerRadialVelocity;
 
   platform->linAlg->axmyVector(mesh->Nlocal,
                                nrs->fluid->fieldOffset,
