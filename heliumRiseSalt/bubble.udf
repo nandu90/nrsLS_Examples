@@ -106,7 +106,7 @@ void writeBubbleDiagnostics(const double time)
   if (platform->comm.mpiRank() == 0) {
     fprintf(bubbleFile,
             "%.16e %.16e %.16e %.16e %.16e %.16e %.16e %.16e %.16e "
-            "%.16e %.16e %.16e %.16e %.16e %.16e %.16e %.16e %.16e\n",
+            "%.16e %.16e %.16e %.16e %.16e %.16e %.16e %.16e %.16e %.16e\n",
             time,
             centroid[0], centroid[1], centroid[2],
             velocity[0], velocity[1], velocity[2],
