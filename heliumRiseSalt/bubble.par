@@ -1,10 +1,10 @@
 userSections = tlsr, clsr, lvlset
 
 [GENERAL]
-#startFrom = bubble.fld
+startFrom = bubble.fld
 polynomialOrder = 5
 stopAt = endTime
-endTime = 20
+endTime = 15
 #stopAt = numSteps
 #numSteps = 1000
 dt = initial=1.0e-6+targetCFL=0.2+max=1.0e-4

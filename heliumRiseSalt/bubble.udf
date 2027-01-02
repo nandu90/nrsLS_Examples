@@ -145,7 +145,7 @@ void preFluid(double time, int tstep)
   // the gas-weighted mean bubble position rather than from local wall nodes.
   // Its acceleration is spread through the gas with (1-CLS), avoiding the
   // delta-function feedback that amplified small far-field CLS errors.
-  const dfloat proportionalGain = 20.0;
+  const dfloat proportionalGain = 25.0;
   const dfloat integralGain = 1.0;
   const dfloat derivativeGain = 5.0;
   const dfloat maximumAcceleration = 20.0;
@@ -286,7 +286,7 @@ void UDF_Setup()
   lvlSet::setup(rhoRatio, muRatio);
 
   // Distances are nondimensionalized by the bubble diameter D.
-  wallRepulsionActivationDistance = 0.5;
+  wallRepulsionActivationDistance = 1.5;
   wallRepulsionRampDistance = 0.1;
 
   const bool restarting = !platform->options.getArgs("RESTART FILE NAME").empty();

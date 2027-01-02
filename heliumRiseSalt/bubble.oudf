@@ -54,8 +54,7 @@
     // CLS=0 in the bubble and CLS=1 in the liquid.  Applying an acceleration
     // proportional to the gas fraction confines the controller to the bubble
     // without constructing a delta-function surface force.
-    const dfloat bubbleFraction =
-        fmax(0.0, fmin(1.0, 1.0 - CLS[n]));
+    const dfloat bubbleFraction = fmax(0.0, fmin(1.0, 1.0 - CLS[n]));
     const dfloat acceleration = bubbleFraction * controllerAcceleration;
     ACC[n + 0 * offset] += acceleration * inwardX;
     ACC[n + 2 * offset] += acceleration * inwardZ;
